@@ -28,7 +28,7 @@ ES 是**讀取模型**，MySQL 是權威來源（CLAUDE.md 6.7、PRD 6.20）。
 | 實體 index（全量重建） | `<alias>_v<mappingVersion>_<yyyyMMddHHmmss>`（UTC） | `mkt_user_profile_v1_20261128093000` |
 | 重建中的目標別名 | `<alias>_rebuild` | `mkt_user_profile_rebuild` |
 
-- mapping 檔放在各服務 `src/main/resources/es/<alias>.json`（`settings` ＋ `mappings`），檔案第一層的 `_meta.version` 為 mapping 版本；改 mapping 必須升版本號。
+- mapping 檔放在各服務 `src/main/resources/es/<alias>.json`（`settings` ＋ `mappings`），`mappings._meta.version` 為 mapping 版本；改 mapping 必須升版本號。
 - 所有 mapping 設 `"dynamic": "strict"`：寫入未定義的欄位會失敗，避免 mapping 被意外擴充。
 - 精確比對的欄位用 `keyword`；本期沒有需要全文搜尋的欄位，所以不使用 `text`。
 - 時間欄位存 UTC（`date`，`strict_date_optional_time`）；業務日欄位存 `Asia/Taipei` 的日期（`date`，`yyyy-MM-dd`）。
@@ -43,7 +43,7 @@ ES 是**讀取模型**，MySQL 是權威來源（CLAUDE.md 6.7、PRD 6.20）。
 | `EsDocumentWriter` | bulk 寫入（每批 ≤ 500 筆），寫到「別名的 index ＋ `_rebuild` 別名的 index」；使用 `version_type=external_gte`，版本號＝讀取 MySQL 的時間（毫秒），版本衝突（較舊的資料）視為成功並略過 |
 | `EsRebuildRunner` | 重建任務：建立目標 index（`refresh_interval: -1`）→ 等待寫入目標快取更新 → 從 MySQL 依主鍵分頁讀取並 bulk 寫入 → 恢復 `refresh_interval`、refresh → 原子切換別名 → 刪除舊 index；進度寫入 `es_rebuild_job`；失敗時刪除目標 index 與 `_rebuild` 別名 |
 | `EsAdminController` | `ADMIN`：列出 index（別名、實體 index、文件數、是否重建中）、觸發重建、查詢重建任務（[03-api §4](03-api.md#4-通用管理-api各服務都提供由-common-實作)） |
-| health | Spring Boot 內建的 `elasticsearch` health indicator，加入 readiness 群組 |
+| health | Spring Boot 內建的 `elasticsearch` health indicator（納入 `/actuator/health`，不納入 readiness，因為 ES 不可用時有降級） |
 
 啟用方式：`mkt.es.enabled=true`（audience-service、reach-service）；其他服務不載入 ES 元件。
 
@@ -174,9 +174,9 @@ sequenceDiagram
 
 ```json
 {
-  "_meta": { "version": 1 },
   "settings": { "number_of_shards": 1, "number_of_replicas": 0, "refresh_interval": "1s" },
   "mappings": {
+    "_meta": { "version": 1 },
     "dynamic": "strict",
     "properties": {
       "userId": { "type": "long" },
@@ -242,9 +242,9 @@ sequenceDiagram
 
 ```json
 {
-  "_meta": { "version": 1 },
   "settings": { "number_of_shards": 1, "number_of_replicas": 0, "refresh_interval": "1s" },
   "mappings": {
+    "_meta": { "version": 1 },
     "dynamic": "strict",
     "properties": {
       "messageId": { "type": "long" }, "taskId": { "type": "long" }, "executionId": { "type": "long" },

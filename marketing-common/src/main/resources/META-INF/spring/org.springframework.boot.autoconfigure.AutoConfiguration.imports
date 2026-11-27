@@ -8,3 +8,4 @@ com.example.marketing.common.audit.AuditAutoConfiguration
 com.example.marketing.common.idempotency.AdminIdempotencyAutoConfiguration
 com.example.marketing.common.lock.MarketingRedissonAutoConfiguration
 com.example.marketing.common.mq.MqConsumerAutoConfiguration
+com.example.marketing.common.es.EsAutoConfiguration

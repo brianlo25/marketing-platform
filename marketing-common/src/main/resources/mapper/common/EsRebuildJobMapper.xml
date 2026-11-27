@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.common.es.EsRebuildJobMapper">
+
+    <sql id="columns">
+        id, index_alias, target_index, status, processed, error_message, created_by, heartbeat_at, started_at,
+        finished_at, created_at, updated_at, version
+    </sql>
+
+    <insert id="insertJob">
+        INSERT INTO es_rebuild_job (<include refid="columns"/>)
+        VALUES (#{id}, #{indexAlias}, #{targetIndex}, #{status}, #{processed}, #{errorMessage}, #{createdBy},
+                #{heartbeatAt}, #{startedAt}, #{finishedAt}, #{createdAt}, #{updatedAt}, 0)
+    </insert>
+
+    <select id="selectById" resultType="com.example.marketing.common.es.EsRebuildJob">
+        SELECT <include refid="columns"/> FROM es_rebuild_job WHERE id = #{id}
+    </select>
+
+    <select id="selectAlive" resultType="com.example.marketing.common.es.EsRebuildJob">
+        SELECT <include refid="columns"/> FROM es_rebuild_job
+        WHERE index_alias = #{alias} AND status = 'RUNNING' AND heartbeat_at &gt; #{aliveAfter}
+        ORDER BY created_at DESC LIMIT 1
+    </select>
+
+    <update id="updateTarget">
+        UPDATE es_rebuild_job SET target_index = #{targetIndex}, heartbeat_at = #{now}, updated_at = #{now},
+            version = version + 1
+        WHERE id = #{id}
+    </update>
+
+    <update id="updateProgress">
+        UPDATE es_rebuild_job SET processed = #{processed}, heartbeat_at = #{now}, updated_at = #{now}
+        WHERE id = #{id} AND status = 'RUNNING'
+    </update>
+
+    <update id="updateFinished">
+        UPDATE es_rebuild_job
+        SET status = #{status},
+            <if test="processed != null">processed = #{processed},</if>
+            error_message = #{error}, heartbeat_at = #{now}, finished_at = #{now}, updated_at = #{now},
+            version = version + 1
+        WHERE id = #{id} AND status = 'RUNNING'
+    </update>
+
+    <update id="failRunning">
+        UPDATE es_rebuild_job
+        SET status = 'FAILED', error_message = 'interrupted', finished_at = #{now}, updated_at = #{now},
+            version = version + 1
+        WHERE index_alias = #{alias} AND status = 'RUNNING' AND id &lt;&gt; #{currentId}
+    </update>
+</mapper>

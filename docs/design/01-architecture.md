@@ -544,7 +544,7 @@ namespace: marketing
 
 - **服務發現**：K8s 環境使用 Spring Cloud Kubernetes Discovery＋Spring Cloud LoadBalancer，Feign 以服務名稱呼叫（`audience-service`）；本機非 K8s 環境以 `spring.cloud.discovery.client.simple.instances` 指向 `localhost:<port>`。
 - **設定**：`spring.config.import=optional:kubernetes:`；敏感值一律來自 Secret 轉成的環境變數。
-- **Probe**：`/actuator/health/readiness`、`/actuator/health/liveness`；readiness 包含 DB、Redis（audience、reach 另含 Elasticsearch）；RocketMQ 連線不納入 readiness（避免 MQ 短暫異常讓整個服務被摘除），改以指標告警。
+- **Probe**：`/actuator/health/readiness`、`/actuator/health/liveness`；readiness 包含 DB、Redis；Elasticsearch 只納入 health、不納入 readiness（ES 不可用時有降級，PRD 6.20 規則 9）；RocketMQ 連線不納入 readiness（避免 MQ 短暫異常讓整個服務被摘除），改以指標告警。
 - **時區**：容器 JVM 參數 `-Duser.timezone=UTC`；JDBC `connectionTimeZone=UTC`；業務日由 `BusinessClock`（`Asia/Taipei`）計算。
 
 ### 8.1 本機 docker-compose
@@ -553,7 +553,7 @@ namespace: marketing
 |---|---|---|
 | MySQL | `mysql:8.0` | 初始化 script 建立 4 個 schema 與各服務帳號（只授權自己的 schema） |
 | Redis | `redis:7` | 開啟 AOF（`appendfsync everysec`） |
-| Elasticsearch | `docker.elastic.co/elasticsearch/elasticsearch:8.11.4` | 單節點（`discovery.type=single-node`）、本機關閉安全機制（PRD Q15）、heap 512 MB；Kibana 以 compose profile `kibana` 選擇性啟動 |
+| Elasticsearch | `docker.elastic.co/elasticsearch/elasticsearch:8.10.4` | 單節點（`discovery.type=single-node`）、本機關閉安全機制（PRD Q15）、heap 512 MB；Kibana 以 compose profile `kibana` 選擇性啟動 |
 | RocketMQ | `apache/rocketmq:5.3.2` namesrv＋broker | broker 開啟 timer（`timerWheelEnable=true`）、`brokerIP1=127.0.0.1`（服務跑在 host 上）、不掛 store volume；init container 以 `mqadmin updateTopic` 建立 topic 並設定 `message.type`（NORMAL／TRANSACTION／DELAY），見 [04-mq](04-mq.md) |
 
 - 密碼放在 `deploy/.env`（由 `deploy/.env.example` 複製，git-ignored）；compose 與服務的 `local` profile 讀同一份檔案。

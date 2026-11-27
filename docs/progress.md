@@ -10,13 +10,20 @@
 |---|---|
 | Phase 1-1 PRD | ✅ v1.4（加入 ES 讀取模型；新增 5.5 驗收條件） |
 | Phase 1-2 設計（`docs/design/`、ADR 0001–0009） | ✅ 加入 ES Index 設計（06-es-index、ADR-0008、0009） |
-| M0 專案骨架 | 🔄 需補 ES（docker-compose、共用 index 管理、Testcontainers） |
+| M0 專案骨架 | ✅ 已補 ES（docker-compose、共用 index 管理與重建框架、Testcontainers） |
 | M1 活動 CRUD、狀態機、審核、預熱 | ✅ 完成（不涉及 ES） |
 | M2 參與、扣庫存、冪等、防刷、落庫、對帳、發獎 | ✅ 完成（不涉及 ES） |
 | M3 人群 | 🔄 需補 `mkt_user_profile`、同步、規則樹轉 ES query、ES 預估與快照、重建 |
 | M4–M8 | 未開始（M4 已有部分草稿，暫存在本機，未進版控） |
 
 ## 已完成
+
+### M0 補強：Elasticsearch 基礎（2026-11-28）
+
+- **docker-compose**：`elasticsearch:8.10.4`（與 Spring Boot 3.2 管理的 Java client 8.10.4 同版）單節點、本機關閉安全機制、heap 512 MB、關閉磁碟水位檢查；Kibana 以 `--profile kibana` 選擇性啟動；topic 初始化加入 `MKT_AUDIENCE_PROFILE_CHANGED`、`MKT_REACH_RECORD_CHANGED`；`.env.example` 加入 `MKT_ES_URIS`。
+- **marketing-common `es` 套件**（PLT-013，`mkt.es.enabled=true` 才啟用）：`EsIndexDefinition`（讀 `resources/es/<alias>.json`，強制 `dynamic: strict`）、`EsIndexManager`（啟動時建立 `<alias>_v<N>`＋別名；mapping 升版時 `_reindex` 後原子切換別名；Redisson 鎖保證單一副本執行）、`EsDocumentWriter`（bulk、`external_gte` 版本、409 視為較舊資料略過、寫入別名與重建中的 index）、`EsRebuildService`（重建任務：`_rebuild` 別名雙寫、延遲後分頁讀 MySQL、原子切換、失敗時刪除目標）、`EsAdminController`（`/api/v1/admin/es/**`，ADMIN）、錯誤碼 90012～90014；ES 只納入 health、不納入 readiness。
+- **測試**：`Containers.elasticsearch()`（tmpfs、512 MB）；`EsIndexManagerIT` 以真實 ES 驗證建立 index 與別名、strict mapping 拒絕未定義欄位、相同版本重寫冪等、較舊版本不覆蓋、mapping 升版 reindex 與切換、重建期間的併發寫入不遺失且舊資料被清除、同一 index 不能同時重建。
+- `mvn clean verify` 通過，共 265 個測試、0 失敗（common 55＋16、gateway 2、campaign 86＋37、audience 33＋24、reach 5、mock 7）。
 
 ### Phase 1-2 設計更新（2026-11-28）
 

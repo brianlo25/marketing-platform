@@ -17,6 +17,9 @@ public enum CommonErrorCode implements ErrorCode {
     IDEMPOTENT_REQUEST_PROCESSING(90009, "Request with the same Idempotency-Key is processing", 409),
     DLQ_MESSAGE_NOT_FOUND(90010, "Dead letter message not found", 404),
     DLQ_MESSAGE_ALREADY_HANDLED(90011, "Dead letter message already handled", 409),
+    ES_INDEX_NOT_FOUND(90012, "Index does not belong to this service", 404),
+    ES_REBUILD_RUNNING(90013, "A rebuild of this index is already running", 409),
+    ES_REBUILD_JOB_NOT_FOUND(90014, "Rebuild job not found", 404),
     INTERNAL_ERROR(99999, "Internal server error", 500);
 
     private final int code;

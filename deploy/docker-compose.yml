@@ -1,4 +1,5 @@
-# Local infrastructure for development: MySQL 8, Redis 7, RocketMQ 5 (namesrv + broker + topic init).
+# Local infrastructure for development: MySQL 8, Redis 7, RocketMQ 5 (namesrv + broker + topic init),
+# Elasticsearch 8 (single node). Kibana is optional: docker compose -f deploy/docker-compose.yml --profile kibana up -d
 #
 #   cp deploy/.env.example deploy/.env      # then set real passwords
 #   docker compose -f deploy/docker-compose.yml up -d
@@ -96,6 +97,39 @@ services:
     volumes:
       - ./rocketmq/init-topics.sh:/home/rocketmq/init/init-topics.sh:ro
 
+  # Read model for audience and reach (CLAUDE.md 6.7, docs/design/06-es-index.md). Single node; security is off
+  # locally only (PRD Q15). The services create their indices and aliases on start-up.
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.10.4
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      xpack.security.enrollment.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+      # Docker Desktop disks are often nearly full; the read model is disposable locally
+      cluster.routing.allocation.disk.threshold_enabled: "false"
+    ports:
+      - "${MKT_ES_PORT:-9200}:9200"
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.10.4
+    profiles: ["kibana"]
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+    ports:
+      - "5601:5601"
+    depends_on:
+      - elasticsearch
+
 volumes:
   mysql-data:
   redis-data:
+  es-data:

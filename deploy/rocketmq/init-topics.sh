@@ -29,3 +29,5 @@ create_topic MKT_COUPON_REDEEMED         8  NORMAL
 create_topic MKT_REACH_DISPATCH          16 NORMAL
 create_topic MKT_REACH_DELAYED           8  DELAY
 create_topic MKT_REACH_RECEIPT           8  NORMAL
+create_topic MKT_AUDIENCE_PROFILE_CHANGED 8  NORMAL
+create_topic MKT_REACH_RECORD_CHANGED    8  NORMAL
