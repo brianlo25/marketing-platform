@@ -4,7 +4,8 @@
 |---|---|
 | 對應 PRD | v1.1 |
 | 狀態 | 已確認（2026-11-27） |
-| 相關文件 | [02-erd](02-erd.md)、[03-api](03-api.md)、[04-mq](04-mq.md)、[05-redis-keys](05-redis-keys.md)、[ADR](../adr/) |
+| 相關文件 | [02-erd](02-erd.md)、[03-api](03-api.md)、[04-mq](04-mq.md)、[05-redis-keys](05-redis-keys.md)、[06-es-index](06-es-index.md)、[ADR](../adr/) |
+| 更新 | 2026-11-28：PRD v1.4 加入 Elasticsearch 讀取模型（§1、§3.5、§3.9、§4、§5、§8） |
 
 ---
 
@@ -32,6 +33,7 @@ flowchart LR
         MYSQL[(MySQL 8<br/>mkt_campaign / mkt_audience<br/>mkt_reach / mkt_mock)]
         REDIS[(Redis 7)]
         MQ[[RocketMQ 5]]
+        ES[(Elasticsearch 8<br/>讀取模型<br/>mkt_user_profile / mkt_reach_record)]
     end
 
     APP --> GW
@@ -50,6 +52,7 @@ flowchart LR
     CMP & AUD & RCH & MOCK <--> MQ
     CMP & AUD & RCH & GW --> REDIS
     CMP & AUD & RCH & MOCK --> MYSQL
+    AUD & RCH -- MQ 同步 / 查詢 --> ES
 ```
 
 **原則**
@@ -58,6 +61,7 @@ flowchart LR
 2. 同步呼叫（OpenFeign）只用於「查詢」或「必須立即得到結果」的操作，並一律設定 timeout＋熔斷（Resilience4j）。
 3. 狀態變更的通知、大量任務一律走 RocketMQ。
 4. 所有服務無狀態，可水平擴展；排程以 Redisson 分散式鎖確保多副本只執行一次。
+5. Elasticsearch 是查詢與分析用的讀取模型，MySQL 才是權威來源；各服務只讀寫自己的 index，由 MQ 事件同步，可從 MySQL 全量重建（[06-es-index](06-es-index.md)、ADR-0008）。
 
 ### 1.1 服務職責
 
@@ -65,8 +69,8 @@ flowchart LR
 |---|---|---|---|
 | marketing-gateway | 路由、JWT 驗證（admin／app 分開）、依 IP／用戶限流、注入身分 header、阻擋 `/internal/**` | 無（Redis 限流計數） | Redis |
 | campaign-service | 活動 CRUD、狀態機、審核、預熱、參與（Lua 扣減）、落庫、發獎、對帳、黑名單、券包、核銷、到期掃描 | `mkt_campaign` | audience（eligibility、人群鎖定） |
-| audience-service | 標籤定義、用戶屬性副本（事件＋全量同步）、行為日聚合、規則樹、版本、快照、動態判斷、人群引用、參與門檻判斷 | `mkt_audience` | mock（全量同步） |
-| reach-service | 模板、觸達任務、執行批次與分片、頻控、勿擾、去重、通道限流與重試、回執、站內信、轉換歸因、全域設定 | `mkt_reach` | audience（快照、判斷）、mock（聯絡資訊、通道） |
+| audience-service | 標籤定義、用戶屬性副本（事件＋全量同步）、行為日聚合、規則樹、版本、快照、動態判斷、人群引用、參與門檻判斷 | `mkt_audience`、ES `mkt_user_profile` | mock（全量同步） |
+| reach-service | 模板、觸達任務、執行批次與分片、頻控、勿擾、去重、通道限流與重試、回執、站內信、轉換歸因、全域設定 | `mkt_reach`、ES `mkt_reach_record` | audience（快照、判斷）、mock（聯絡資訊、通道） |
 | mock-service | 會員資料產生與查詢、行為事件產生、訂單付款模擬、4 個通道商模擬（延遲／失敗率／QPS）、開發用 JWT 簽發 | `mkt_mock` | 無 |
 
 ### 1.2 Maven 模組與依賴
@@ -283,13 +287,16 @@ sequenceDiagram
     actor OP as 營運／reach-service
     participant A as audience-service
     participant DB as mkt_audience
+    participant ES as Elasticsearch
 
     OP->>A: 建立快照（audienceId, version）
     A->>DB: INSERT audience_snapshot(PENDING)
     Note over A: 排程每 5 秒掃描 PENDING（Redisson 鎖 per snapshot）
     A->>DB: PENDING → RUNNING
-    loop 以 user_id 游標分頁，每頁 1,000 人
-        A->>DB: 讀取 user_profile、user_tag_value、user_behavior_daily（近 90 天，IN 該頁 user）
+    A->>ES: 規則樹 → 候選查詢（ADR-0009），開啟 PIT
+    loop search_after 依 userId 分頁，每頁 1,000 個候選
+        A->>ES: 下一頁候選 userId
+        A->>DB: 讀取候選的 user_profile、user_tag_value、user_behavior_daily
         A->>A: RuleEvaluator 逐人判斷（與動態判斷同一份程式）
         A->>DB: 批次 INSERT audience_snapshot_member（每批 500）、更新進度與心跳
     end
@@ -297,6 +304,7 @@ sequenceDiagram
 ```
 
 - 規則判斷在記憶體中執行，靜態快照與動態判斷共用 domain 的 `RuleEvaluator`，見 [ADR-0007](../adr/0007-audience-rule-evaluation-in-memory.md)。
+- ES 只提供候選（一定包含所有符合者），成員資格仍以 MySQL 資料判斷，所以結果與動態判斷一致（[ADR-0009](../adr/0009-rule-tree-to-es-candidate-query.md)）；ES 查詢失敗時清除已寫入的成員，改以 user_id 游標分頁全量掃描 MySQL 重算。
 - `RUNNING` 超過 5 分鐘沒有心跳視為中斷，重置為 `PENDING`，重新計算前先刪除該快照已寫入的成員。
 - 多副本：重置過期快照在 `snapshot-scan-job` 鎖內執行；計算時先取得該快照的鎖再以條件更新 PENDING → RUNNING，所以同一快照不會被同時計算，不同快照可由不同副本並行。
 - 成員總數超過上限（`mkt.audience.snapshot.max-size`，預設 200 萬）時清除已寫入的成員並標記 `FAILED`。
@@ -405,6 +413,28 @@ sequenceDiagram
 - 回執的冪等：狀態前進的條件更新本身就是冪等的，重複或亂序的回執都不會讓狀態倒退。
 - 歸因的相符條件：任務轉換目標為 `ORDER_PAID` 時，任何付款訂單都相符；目標為 `CAMPAIGN_PARTICIPATION` 時，只有參與「任務關聯的活動」才相符（對 PRD 6.17 的釐清，見 [README](README.md#3-對-prd-的釐清待確認)）。
 
+### 3.9 Elasticsearch 同步與重建
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant S as audience／reach（業務交易）
+    participant DB as MySQL
+    participant MQ as RocketMQ
+    participant C as GID_AUDIENCE_ES_SYNC／GID_REACH_ES_SYNC
+    participant ES as Elasticsearch
+
+    S->>DB: TX: 寫入用戶屬性／行為／標籤／訊息狀態 + outbox(MKT_*_CHANGED {ids})
+    DB-->>MQ: Outbox relay
+    MQ->>C: ids（≤ 500）
+    C->>DB: 批次讀取目前狀態（readAt）
+    C->>ES: bulk index（_id＝業務 ID，version＝readAt，external_gte）→ 別名的 index＋重建中的 index
+```
+
+- 事件只帶 ID，消費端讀 MySQL 的最新狀態；重複或亂序的事件不會讓 ES 倒退（[ADR-0008](../adr/0008-elasticsearch-read-model-sync.md)）。
+- 重建（`ADMIN` 管理 API）：建立新 index＋`_rebuild` 別名 → 從 MySQL 依主鍵分頁 bulk 寫入 → 原子切換別名；期間的同步寫入同時寫新舊 index，查詢不中斷（[06-es-index §0.5](06-es-index.md#05-重建aud-016rch-029)）。
+- 啟動時 `EsIndexManager` 檢查並建立 index 與別名；mapping 版本升級時建新版 index、`_reindex`、切換別名。
+
 ---
 
 ## 4. 一致性設計總覽
@@ -421,6 +451,7 @@ sequenceDiagram
 | 轉換 | `uk_type_ref`（一個轉換事件只歸因一次） | 同上 |
 | 排程多副本 | Redisson 鎖＋狀態條件更新（樂觀鎖）＋唯一鍵（例：`uk_task_id`） | — |
 | Redis 與 DB 差異 | 對帳任務 | 3.4 |
+| MySQL → Elasticsearch | Outbox 通知＋消費端回讀 MySQL＋external version；可全量重建 | ADR-0008、3.9 |
 
 ---
 
@@ -435,6 +466,7 @@ sequenceDiagram
 | reach → mock 聯絡資訊 | 500ms／2s | 同上 | 拋出例外 → 分片重新投遞 |
 | reach → mock 通道 | 500ms／3s | 每個通道一個熔斷器 | 可重試錯誤退避重試；熔斷時延後 30 秒，不記為失敗 |
 | Redis（頻控） | 指令 timeout 500ms | — | 拋出例外 → 訊息留在 `PENDING`，分片重試（fail-closed，PRD 7.2） |
+| Elasticsearch | 連線 1s／socket 5s | — | 快照改用 MySQL 全量掃描、預估改用 MySQL 抽樣、明細與彙總改查 MySQL；同步事件拋出例外交給 MQ 重試（PRD 6.20 規則 9） |
 
 - Feign 統一使用 `marketing-api` 中的 client 介面；呼叫方在 infrastructure 層包一層 adapter 加上 `@CircuitBreaker`，並把遠端錯誤轉成 domain 例外。
 - 優雅關機：`server.shutdown=graceful`（30 秒），RocketMQ consumer 先 shutdown 再關閉 Spring context；K8s `preStop` sleep 5 秒，讓 endpoint 先摘除。
@@ -488,6 +520,9 @@ sequenceDiagram
 | `mkt_outbox_pending` | gauge | `service` |
 | `mkt_mq_consume_seconds` | timer | `group`, `outcome` |
 | `mkt_dlq_messages_total` | counter | `group` |
+| `mkt_es_sync_seconds` | timer | `index`, `outcome`（ok／conflict／error） |
+| `mkt_es_rebuild_documents_total` | counter | `index` |
+| `mkt_es_fallback_total` | counter | `index`, `operation`（snapshot／estimate／search／summary） |
 
 ---
 
@@ -503,13 +538,13 @@ namespace: marketing
 ├── ConfigMap           每個服務一份（Spring Cloud Kubernetes Config 讀取）
 ├── Secret              DB／Redis 密碼、JWT 金鑰
 ├── ServiceAccount+Role 讀取 services/endpoints/configmaps（Spring Cloud Kubernetes 需要）
-└── 中介軟體            local overlay：MySQL、Redis、RocketMQ（namesrv＋broker）StatefulSet
+└── 中介軟體            local overlay：MySQL、Redis、RocketMQ（namesrv＋broker）、Elasticsearch（單節點）StatefulSet
                        prod overlay：假設使用外部託管服務，只提供連線設定
 ```
 
 - **服務發現**：K8s 環境使用 Spring Cloud Kubernetes Discovery＋Spring Cloud LoadBalancer，Feign 以服務名稱呼叫（`audience-service`）；本機非 K8s 環境以 `spring.cloud.discovery.client.simple.instances` 指向 `localhost:<port>`。
 - **設定**：`spring.config.import=optional:kubernetes:`；敏感值一律來自 Secret 轉成的環境變數。
-- **Probe**：`/actuator/health/readiness`、`/actuator/health/liveness`；readiness 包含 DB、Redis；RocketMQ 連線不納入 readiness（避免 MQ 短暫異常讓整個服務被摘除），改以指標告警。
+- **Probe**：`/actuator/health/readiness`、`/actuator/health/liveness`；readiness 包含 DB、Redis（audience、reach 另含 Elasticsearch）；RocketMQ 連線不納入 readiness（避免 MQ 短暫異常讓整個服務被摘除），改以指標告警。
 - **時區**：容器 JVM 參數 `-Duser.timezone=UTC`；JDBC `connectionTimeZone=UTC`；業務日由 `BusinessClock`（`Asia/Taipei`）計算。
 
 ### 8.1 本機 docker-compose
@@ -518,6 +553,7 @@ namespace: marketing
 |---|---|---|
 | MySQL | `mysql:8.0` | 初始化 script 建立 4 個 schema 與各服務帳號（只授權自己的 schema） |
 | Redis | `redis:7` | 開啟 AOF（`appendfsync everysec`） |
+| Elasticsearch | `docker.elastic.co/elasticsearch/elasticsearch:8.11.4` | 單節點（`discovery.type=single-node`）、本機關閉安全機制（PRD Q15）、heap 512 MB；Kibana 以 compose profile `kibana` 選擇性啟動 |
 | RocketMQ | `apache/rocketmq:5.3.2` namesrv＋broker | broker 開啟 timer（`timerWheelEnable=true`）、`brokerIP1=127.0.0.1`（服務跑在 host 上）、不掛 store volume；init container 以 `mqadmin updateTopic` 建立 topic 並設定 `message.type`（NORMAL／TRANSACTION／DELAY），見 [04-mq](04-mq.md) |
 
 - 密碼放在 `deploy/.env`（由 `deploy/.env.example` 複製，git-ignored）；compose 與服務的 `local` profile 讀同一份檔案。

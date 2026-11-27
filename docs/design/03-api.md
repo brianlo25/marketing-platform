@@ -254,7 +254,7 @@
 | GET | `/api/v1/admin/audiences/{id}/versions` | OPERATOR | 版本歷史 | AUD-006 |
 | GET | `/api/v1/admin/audiences/{id}/versions/{versionNo}` | OPERATOR | 該版本規則樹 | AUD-006 |
 | GET | `/api/v1/admin/audiences/{id}/references` | OPERATOR | 被哪些活動、任務引用 | 6.9.4 |
-| POST | `/api/v1/admin/audiences/estimate` | OPERATOR | body `{ruleTree}`，不需儲存；回傳 `{estimatedCount, sampled, sampleSize, elapsedMs}` | AUD-009 |
+| POST | `/api/v1/admin/audiences/estimate` | OPERATOR | body `{ruleTree}`，不需儲存；回傳 `{estimatedCount, exact, source, candidateCount, sampleSize, elapsedMs}` | AUD-009 |
 | POST | `/api/v1/admin/audiences/import` | OPERATOR | multipart：`name`、`file`（CSV，一行一個 userId，≤ 10 萬行）；建立 STATIC 人群並直接產生快照 | AUD-010 |
 | POST | `/api/v1/admin/audiences/{id}/snapshots` | OPERATOR | 產生快照（STATIC），回傳 `snapshotId`（非同步） | AUD-007 |
 | GET | `/api/v1/admin/audiences/{id}/snapshots` | OPERATOR | 快照列表 | AUD-007 |
@@ -262,7 +262,7 @@
 | GET | `/api/v1/admin/snapshots/{snapshotId}/members` | OPERATOR | 成員，游標分頁 | AUD-007 |
 | POST | `/api/v1/admin/audiences/{id}/match` | OPERATOR | 除錯用：`{userIds[≤100], versionNo?, snapshotId?}` | AUD-008 |
 
-**人數預估**：在 10 萬人規模（本機）以全量計算；用戶數超過 20 萬時改以 `MOD(user_id, k)` 抽樣約 2 萬人推估，`sampled = true`。`estimatedCount` 是 long，依共通約定以字串輸出。
+**人數預估**（PRD 6.9.7、ADR-0009）：`source = ES` 時，規則可精確轉成 ES 查詢則回傳 `_count`（`exact = true`）；否則 `candidateCount` 為 ES 候選數，再隨機抽 2,000 個候選以 MySQL 資料精確判斷，`estimatedCount = round(candidateCount × 命中率)`（`exact = false`）。ES 不可用時 `source = MYSQL`：10 萬人規模以全量計算（`exact = true`）；用戶數超過 20 萬時以 `MOD(user_id, k)` 抽樣約 2 萬人推估（`exact = false`）。`estimatedCount`、`candidateCount` 是 long，依共通約定以字串輸出。
 
 **其他說明**
 
@@ -377,7 +377,9 @@
 | POST | `/api/v1/admin/reach-tasks/{id}/end` | OPERATOR | EVENT → ENDED | 6.10 |
 | GET | `/api/v1/admin/reach-tasks/{id}/executions` | OPERATOR | 批次與分片進度 | RCH-005 |
 | GET | `/api/v1/admin/reach-tasks/{id}/report` | OPERATOR | 成效報表 | RCH-011 |
-| GET | `/api/v1/admin/reach-tasks/{id}/messages` | OPERATOR | 訊息明細：`status`、`skipReason`、`userId`、游標分頁（個資遮罩） | RCH-011 |
+| GET | `/api/v1/admin/reach-tasks/{id}/messages` | OPERATOR | 訊息明細：`status`、`skipReason`、`userId`、`channel`、`from`／`to`，游標分頁（個資遮罩）；查 ES `mkt_reach_record`，ES 不可用時改查 MySQL（只支援 `status`、`skipReason`、`userId`） | RCH-011、RCH-027 |
+| GET | `/api/v1/admin/reach-records` | OPERATOR | 跨任務的觸達明細：`taskId`、`userId`、`channel`、`status`、`skipReason`、`from`／`to`（建立時間），`size` ≤ 100，`cursor` 為上一頁最後一筆的排序值；查 ES | RCH-027 |
+| GET | `/api/v1/admin/reach-records/summary` | OPERATOR | 成效彙總（M5）：`taskId`、`channel`、`from`／`to`（業務日）、`groupBy` = `CHANNEL`／`DAY`；每組 `{key, sent, delivered, opened, clicked, converted, conversionAmount, rates}`；ES aggregation，ES 不可用時改用 MySQL 彙總 | RCH-028 |
 
 **建立定時任務 request**
 
@@ -474,6 +476,16 @@
 
 `{service}` ∈ `campaign`、`audience`、`reach`。
 
+**Elasticsearch 管理（只有使用 ES 的服務：`audience`、`reach`；PLT-013、AUD-016、RCH-029）**
+
+| 方法 | 路徑（經 Gateway） | 角色 | 說明 |
+|---|---|---|---|
+| GET | `/api/v1/admin/es/{service}/indices` | ADMIN | 各別名的實體 index、mapping 版本、文件數、是否重建中 |
+| POST | `/api/v1/admin/es/{service}/indices/{alias}/rebuild` | ADMIN | 從 MySQL 全量重建；回傳任務 `{id, status}`；已有重建進行中時 `90013` |
+| GET | `/api/v1/admin/es/{service}/rebuild-jobs/{id}` | ADMIN | `{indexAlias, targetIndex, status, processed, errorMessage, startedAt, finishedAt}` |
+
+`{alias}` 不是該服務的 index 時回 `90012`。
+
 ---
 
 ## 5. mock-service
@@ -548,6 +560,9 @@
 | 90009 | `IDEMPOTENT_REQUEST_PROCESSING` | 409 | 管理端同 key 請求處理中 |
 | 90010 | `DLQ_MESSAGE_NOT_FOUND` | 404 | |
 | 90011 | `DLQ_MESSAGE_ALREADY_HANDLED` | 409 | |
+| 90012 | `ES_INDEX_NOT_FOUND` | 404 | 別名不屬於該服務 |
+| 90013 | `ES_REBUILD_RUNNING` | 409 | 同一個 index 已有重建進行中 |
+| 90014 | `ES_REBUILD_JOB_NOT_FOUND` | 404 | |
 | 99999 | `INTERNAL_ERROR` | 500 | |
 
 **campaign 1xxxx**

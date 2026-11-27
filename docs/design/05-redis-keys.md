@@ -102,6 +102,13 @@ ARGV    = channel, globalCap, channelCap, countsTowardGlobal(1/0), ttlSeconds
 |---|---|---|---|---|
 | `mkt:common:worker:{service}:{workerId}` | STRING | Pod 名稱＋啟動時間 | 60 秒，每 20 秒續約 | Snowflake worker ID 租約（[ADR-0004](../adr/0004-snowflake-worker-id-via-redis-lease.md)） |
 
+### 5.1 Elasticsearch 相關（audience、reach，common 實作）
+
+| Key | 型別 | TTL | 說明 |
+|---|---|---|---|
+| `mkt:<service>:lock:es-index:<alias>` | Redisson Lock | watchdog | 啟動時建立 index／mapping 升版 reindex，只有一個副本執行 |
+| `mkt:<service>:lock:es-rebuild:<alias>` | Redisson Lock | watchdog | 同一個 index 同時只有一個重建任務 |
+
 ## 6. 記憶體估算【假設】
 
 | Key | 單一活動／任務規模 | 估算 |

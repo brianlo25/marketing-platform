@@ -78,6 +78,25 @@
 
 ---
 
+### 0.2 使用 Elasticsearch 的服務另有的表（audience、reach）
+
+**`es_rebuild_job`**：ES 全量重建任務（ADR-0008，[06-es-index §0.5](06-es-index.md#05-重建aud-016rch-029)）。
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| `id` | BIGINT PK | |
+| `index_alias` | VARCHAR(64) | 例：`mkt_user_profile` |
+| `target_index` | VARCHAR(128) NULL | 新建立的實體 index |
+| `status` | VARCHAR(16) | `RUNNING`、`COMPLETED`、`FAILED` |
+| `processed` | INT | 已寫入的文件數 |
+| `error_message` | VARCHAR(1024) NULL | |
+| `created_by` | VARCHAR(64) | 觸發的管理者 |
+| `heartbeat_at` | DATETIME(3) | |
+| `started_at` / `finished_at` | DATETIME(3) | |
+| `created_at` / `updated_at` / `version` | | 共通欄位 |
+
+索引：`idx_alias_created (index_alias, created_at)`、`idx_status (status)`。
+
 ## 1. mkt_campaign
 
 ```mermaid

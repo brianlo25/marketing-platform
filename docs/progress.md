@@ -9,7 +9,7 @@
 | 階段 | 狀態 |
 |---|---|
 | Phase 1-1 PRD | ✅ v1.4（加入 ES 讀取模型；新增 5.5 驗收條件） |
-| Phase 1-2 設計（`docs/design/`、ADR） | 🔄 加入 ES Index 設計 |
+| Phase 1-2 設計（`docs/design/`、ADR 0001–0009） | ✅ 加入 ES Index 設計（06-es-index、ADR-0008、0009） |
 | M0 專案骨架 | 🔄 需補 ES（docker-compose、共用 index 管理、Testcontainers） |
 | M1 活動 CRUD、狀態機、審核、預熱 | ✅ 完成（不涉及 ES） |
 | M2 參與、扣庫存、冪等、防刷、落庫、對帳、發獎 | ✅ 完成（不涉及 ES） |
@@ -17,6 +17,14 @@
 | M4–M8 | 未開始（M4 已有部分草稿，暫存在本機，未進版控） |
 
 ## 已完成
+
+### Phase 1-2 設計更新（2026-11-28）
+
+- 新增 `docs/design/06-es-index.md`：命名與別名、`dynamic: strict` mapping、共用元件（index 管理、bulk 寫入、重建）、同步流程、重建流程、查詢限制；`mkt_user_profile` 與 `mkt_reach_record` 的欄位、變更來源、規則樹轉查詢對照表、用法與降級。
+- ADR-0008：ES 同步採「Outbox 通知（只帶 ID）＋消費端回讀 MySQL」，以讀取時間作為 external version 防止亂序覆蓋，重建期間透過 `_rebuild` 別名雙寫。
+- ADR-0009：規則樹轉成 ES 候選查詢（超集合），成員資格仍由 `RuleEvaluator` 以 MySQL 資料判斷；說明哪些條件可精確翻譯。
+- 01～05 與 README 同步更新：架構圖與職責、快照流程、新增 §3.9 同步與重建、一致性與降級、ES 指標、部署元件；ERD `es_rebuild_job`；API：預估回傳 `exact`／`source`、觸達明細與彙總查詢、ES 管理 API 與錯誤碼 90012～90014；MQ 新增 `MKT_AUDIENCE_PROFILE_CHANGED`、`MKT_REACH_RECORD_CHANGED` 與兩個同步消費群組；Redis 新增 ES 鎖。
+- **自我檢查**：README §6 列出每個 P0 功能的設計位置，以腳本確認 PRD 的 72 個 P0 全部涵蓋。
 
 ### Phase 1-1 PRD v1.4（2026-11-28）
 
