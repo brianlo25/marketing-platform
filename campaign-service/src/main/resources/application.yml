@@ -39,7 +39,8 @@ spring:
     openfeign:
       client:
         config:
-          audience-service:
+          # keyed by the Feign client's contextId (not the service name)
+          audienceInternalClient:
             connect-timeout: 200
             read-timeout: 300
 

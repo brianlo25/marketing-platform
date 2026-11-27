@@ -323,6 +323,11 @@ class ParticipationIT extends IntegrationTestBase {
         assertThat(down.status()).isEqualTo(503);
         assertThat(down.code()).isEqualTo(11014);
 
+        // the Feign read timeout (300 ms) must cut a slow answer, before the 1 s circuit-breaker time limiter
+        AudienceStub.eligibleAfter(700);
+        Response slow = api.participate(campaignId, newUser(), key());
+        assertThat(slow.code()).as("answer after 700 ms exceeds the 300 ms read timeout").isEqualTo(11014);
+
         AudienceStub.eligibleAll();
         assertThat(api.participate(campaignId, user, key).<String>read("$.data.result"))
                 .as("the key was released, so the retry succeeds").isEqualTo("WIN");

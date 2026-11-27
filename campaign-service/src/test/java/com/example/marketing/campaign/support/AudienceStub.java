@@ -6,6 +6,7 @@ import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -17,6 +18,7 @@ public final class AudienceStub {
     private static final HttpServer SERVER;
     private static volatile int status = 200;
     private static volatile String body = eligible();
+    private static volatile long delayMillis;
     private static final AtomicInteger CALLS = new AtomicInteger();
 
     static {
@@ -28,6 +30,7 @@ public final class AudienceStub {
         SERVER.createContext("/internal/v1/eligibility/check", exchange -> {
             CALLS.incrementAndGet();
             exchange.getRequestBody().readAllBytes();
+            pause(delayMillis);
             byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(status, bytes.length);
@@ -35,6 +38,8 @@ public final class AudienceStub {
                 out.write(bytes);
             }
         });
+        // concurrent handlers: a deliberately slow answer must not delay the next request
+        SERVER.setExecutor(Executors.newCachedThreadPool());
         SERVER.start();
     }
 
@@ -47,6 +52,14 @@ public final class AudienceStub {
 
     public static void eligibleAll() {
         respond(200, eligible());
+    }
+
+    /**
+     * Answers "eligible", but only after {@code millis}; used to check the client read timeout.
+     */
+    public static void eligibleAfter(long millis) {
+        respond(200, eligible());
+        delayMillis = millis;
     }
 
     public static void failRule(String rule) {
@@ -64,6 +77,18 @@ public final class AudienceStub {
     private static void respond(int newStatus, String newBody) {
         status = newStatus;
         body = newBody;
+        delayMillis = 0;
+    }
+
+    private static void pause(long millis) {
+        if (millis <= 0) {
+            return;
+        }
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private static String eligible() {
