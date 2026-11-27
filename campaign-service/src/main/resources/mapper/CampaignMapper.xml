@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.campaign.infrastructure.persistence.CampaignMapper">
+
+    <sql id="columns">
+        id, name, description, play_type, status, start_at, end_at, budget_amount, min_member_level,
+        new_customer_only, audience_id, audience_type, audience_version, audience_snapshot_id, limit_total,
+        limit_daily, mutex_group, preheat_status, preheated_at, created_by, submitted_by, submitted_at,
+        reviewed_by, reviewed_at, reject_reason, offline_reason, offline_at, deleted, created_at, updated_at, version
+    </sql>
+
+    <insert id="insert">
+        INSERT INTO campaign (<include refid="columns"/>)
+        VALUES (#{id}, #{name}, #{description}, #{playType}, #{status}, #{startAt}, #{endAt}, #{budgetAmount},
+                #{minMemberLevel}, #{newCustomerOnly}, #{audienceId}, #{audienceType}, #{audienceVersion},
+                #{audienceSnapshotId}, #{limitTotal}, #{limitDaily}, #{mutexGroup}, #{preheatStatus},
+                #{preheatedAt}, #{createdBy}, #{submittedBy}, #{submittedAt}, #{reviewedBy}, #{reviewedAt},
+                #{rejectReason}, #{offlineReason}, #{offlineAt}, #{deleted}, #{createdAt}, #{updatedAt},
+                #{version})
+    </insert>
+
+    <select id="findById" resultType="com.example.marketing.campaign.infrastructure.persistence.CampaignPO">
+        SELECT <include refid="columns"/> FROM campaign WHERE id = #{id} AND deleted = 0
+    </select>
+
+    <update id="updateDraft">
+        UPDATE campaign
+        SET name = #{c.name},
+            description = #{c.description},
+            play_type = #{c.playType},
+            start_at = #{c.startAt},
+            end_at = #{c.endAt},
+            budget_amount = #{c.budgetAmount},
+            min_member_level = #{c.minMemberLevel},
+            new_customer_only = #{c.newCustomerOnly},
+            audience_id = #{c.audienceId},
+            limit_total = #{c.limitTotal},
+            limit_daily = #{c.limitDaily},
+            mutex_group = #{c.mutexGroup},
+            updated_at = #{c.updatedAt},
+            version = version + 1
+        WHERE id = #{c.id} AND status = 'DRAFT' AND deleted = 0 AND version = #{expectedVersion}
+    </update>
+
+    <update id="updateLifecycle">
+        UPDATE campaign
+        SET status = #{c.status},
+            audience_type = #{c.audienceType},
+            audience_version = #{c.audienceVersion},
+            audience_snapshot_id = #{c.audienceSnapshotId},
+            submitted_by = #{c.submittedBy},
+            submitted_at = #{c.submittedAt},
+            reviewed_by = #{c.reviewedBy},
+            reviewed_at = #{c.reviewedAt},
+            reject_reason = #{c.rejectReason},
+            offline_reason = #{c.offlineReason},
+            offline_at = #{c.offlineAt},
+            updated_at = #{c.updatedAt},
+            version = version + 1
+        WHERE id = #{c.id} AND status = #{expectedStatus} AND deleted = 0 AND version = #{expectedVersion}
+    </update>
+
+    <update id="markDeleted">
+        UPDATE campaign
+        SET deleted = 1, updated_at = #{updatedAt}, version = version + 1
+        WHERE id = #{id} AND status = 'DRAFT' AND deleted = 0 AND version = #{expectedVersion}
+    </update>
+
+    <update id="updatePreheatStatus">
+        UPDATE campaign
+        SET preheat_status = #{status}, preheated_at = #{preheatedAt}, updated_at = #{updatedAt}
+        WHERE id = #{id} AND status IN ('PUBLISHED', 'RUNNING') AND deleted = 0
+    </update>
+
+    <sql id="searchFilters">
+        <where>
+            deleted = 0
+            <if test="q.status != null">AND status = #{q.status}</if>
+            <if test="q.playType != null">AND play_type = #{q.playType}</if>
+            <if test="q.startFrom != null">AND start_at &gt;= #{q.startFrom}</if>
+            <if test="q.startTo != null">AND start_at &lt; #{q.startTo}</if>
+            <if test="keywordPattern != null">AND name LIKE #{keywordPattern} ESCAPE '!'</if>
+        </where>
+    </sql>
+
+    <select id="search" resultType="com.example.marketing.campaign.infrastructure.persistence.CampaignPO">
+        SELECT <include refid="columns"/>
+        FROM campaign
+        <include refid="searchFilters"/>
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{offset}, #{limit}
+    </select>
+
+    <select id="count" resultType="int">
+        SELECT COUNT(*) FROM campaign
+        <include refid="searchFilters"/>
+    </select>
+
+    <select id="findIdsByStatusStartingBefore" resultType="long">
+        SELECT id FROM campaign
+        WHERE status = #{status} AND start_at &lt;= #{startBefore} AND deleted = 0
+        ORDER BY start_at
+        LIMIT #{limit}
+    </select>
+
+    <select id="findIdsByStatusEndingBefore" resultType="long">
+        SELECT id FROM campaign
+        WHERE status = #{status} AND end_at &lt;= #{endBefore} AND deleted = 0
+        ORDER BY end_at
+        LIMIT #{limit}
+    </select>
+
+    <select id="findStatusesForSync" resultType="com.example.marketing.campaign.infrastructure.persistence.CampaignPO">
+        SELECT id, status FROM campaign
+        WHERE deleted = 0
+          AND (status IN ('PUBLISHED', 'RUNNING')
+               OR (status IN ('ENDED', 'OFFLINE') AND updated_at &gt;= #{finishedSince}))
+        LIMIT #{limit}
+    </select>
+</mapper>

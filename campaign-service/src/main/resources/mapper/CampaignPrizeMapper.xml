@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.campaign.infrastructure.persistence.CampaignPrizeMapper">
+
+    <sql id="columns">
+        id, campaign_id, name, sort_no, probability_bp, stock_total, issued_count, coupon_type, face_value,
+        discount_percent, min_spend, max_discount, unit_cost, valid_type, valid_from, valid_to, valid_days,
+        created_at, updated_at, version
+    </sql>
+
+    <insert id="insertBatch">
+        INSERT INTO campaign_prize (<include refid="columns"/>)
+        VALUES
+        <foreach collection="prizes" item="p" separator=",">
+            (#{p.id}, #{p.campaignId}, #{p.name}, #{p.sortNo}, #{p.probabilityBp}, #{p.stockTotal},
+             #{p.issuedCount}, #{p.couponType}, #{p.faceValue}, #{p.discountPercent}, #{p.minSpend},
+             #{p.maxDiscount}, #{p.unitCost}, #{p.validType}, #{p.validFrom}, #{p.validTo}, #{p.validDays},
+             #{p.createdAt}, #{p.updatedAt}, #{p.version})
+        </foreach>
+    </insert>
+
+    <select id="findByCampaignId" resultType="com.example.marketing.campaign.infrastructure.persistence.CampaignPrizePO">
+        SELECT <include refid="columns"/> FROM campaign_prize WHERE campaign_id = #{campaignId} ORDER BY sort_no
+    </select>
+
+    <select id="findByCampaignIds" resultType="com.example.marketing.campaign.infrastructure.persistence.CampaignPrizePO">
+        SELECT <include refid="columns"/> FROM campaign_prize
+        WHERE campaign_id IN
+        <foreach collection="campaignIds" item="cid" open="(" separator="," close=")">#{cid}</foreach>
+        ORDER BY campaign_id, sort_no
+    </select>
+
+    <delete id="deleteByCampaignId">
+        DELETE FROM campaign_prize WHERE campaign_id = #{campaignId}
+    </delete>
+
+    <update id="updateUnitCost">
+        UPDATE campaign_prize
+        SET unit_cost = #{p.unitCost}, updated_at = #{p.updatedAt}, version = version + 1
+        WHERE id = #{p.id}
+    </update>
+</mapper>

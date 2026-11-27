@@ -2,3 +2,8 @@ com.example.marketing.common.time.BusinessClockAutoConfiguration
 com.example.marketing.common.json.MarketingJacksonAutoConfiguration
 com.example.marketing.common.web.MarketingWebAutoConfiguration
 com.example.marketing.common.id.IdGeneratorAutoConfiguration
+com.example.marketing.common.persistence.MarketingMybatisAutoConfiguration
+com.example.marketing.common.outbox.OutboxAutoConfiguration
+com.example.marketing.common.audit.AuditAutoConfiguration
+com.example.marketing.common.idempotency.AdminIdempotencyAutoConfiguration
+com.example.marketing.common.lock.MarketingRedissonAutoConfiguration

@@ -20,7 +20,7 @@
 
 | Key | 型別 | 值 | TTL | 說明 |
 |---|---|---|---|---|
-| `mkt:campaign:meta:{campaignId}` | HASH | `status`、`playType`、`startAt`、`endAt`、`limitTotal`、`limitDaily`、`hasBudget`、`minMemberLevel`、`newCustomerOnly`、`audienceId`、`audienceVersion`、`audienceSnapshotId`、`mutexGroup`、`prizes`（JSON：id、機率、unitCostCents）、`preheatVersion` | `endAt + 7 天` | 預熱時寫入；狀態變更時更新 `status` |
+| `mkt:campaign:meta:{campaignId}` | HASH | `status`、`playType`、`startAt`、`endAt`、`limitTotal`、`limitDaily`、`hasBudget`、`minMemberLevel`、`newCustomerOnly`、`audienceId`、`audienceVersion`、`audienceSnapshotId`、`mutexGroup`、`prizes`（JSON：id、機率、unitCostCents）、`preheatVersion` | `endAt + 7 天` | 預熱時寫入；狀態變更時更新 `status`。時間為 epoch 毫秒、未設定為空字串、`limitDaily = 0` 代表不限；`prizes` 中的 ID 與金額為字串（避免 Lua cjson 的 64-bit 精度問題） |
 | `mkt:campaign:stock:{campaignId}:{prizeId}` | STRING | 剩餘庫存 | `endAt + 7 天` | Lua 扣減；追加庫存時 `INCRBY` |
 | `mkt:campaign:budget:{campaignId}` | STRING | 剩餘預算（分） | `endAt + 7 天` | 未設定預算時不存在 |
 | `mkt:campaign:user-total:{campaignId}` | HASH | field = userId，value = 已參與次數 | `endAt + 7 天` | 每人總限額 |
@@ -43,7 +43,8 @@
 | `participate.lua` | meta、stock、budget、user-total、user-daily、journal、journal-idx | 原子檢查＋扣減（見 [01-architecture §3.2](01-architecture.md#32-參與搶券抽獎)） |
 | `revert.lua` | 同上 | 對帳回補：流水存在才回補並刪除流水（冪等） |
 | `increase-stock.lua` | meta、stock | 追加庫存：只能增加 |
-| `preheat.lua` | meta、stock…、budget | 預熱：只在 key 不存在時寫入庫存與預算（避免重複預熱覆蓋已扣減的值），`meta` 以新值覆蓋 |
+| `preheat.lua` | meta、budget、stock… | 預熱：只在 key 不存在時寫入庫存與預算（避免重複預熱覆蓋已扣減的值），`meta` 以新值覆蓋；全部 key 設同一個絕對到期時間（`endAt + 7 天`） |
+| `set-status.lua` | meta | 只在 meta 存在時更新 `status`（狀態轉換後同步、排程每分鐘以 DB 為準補償），不會建立沒有 TTL 的 key |
 
 ## 2. audience-service
 

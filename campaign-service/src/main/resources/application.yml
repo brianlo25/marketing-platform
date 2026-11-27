@@ -25,6 +25,23 @@ spring:
       password: ${MKT_REDIS_PASSWORD:}
       timeout: 500ms
 
+rocketmq:
+  name-server: ${MKT_ROCKETMQ_NAMESRV:localhost:9876}
+  producer:
+    group: PID_CAMPAIGN
+    send-message-timeout: 3000
+    retry-times-when-send-failed: 1
+
+mkt:
+  outbox:
+    enabled: true
+  audit:
+    enabled: true
+  campaign:
+    jobs:
+      enabled: true
+      lifecycle-interval: 60s
+
 mybatis:
   mapper-locations: classpath:mapper/*.xml
   configuration:

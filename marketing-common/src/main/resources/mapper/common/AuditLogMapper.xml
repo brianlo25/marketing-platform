@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.common.audit.AuditLogMapper">
+
+    <resultMap id="auditLog" type="com.example.marketing.common.audit.AuditLog">
+        <id property="id" column="id"/>
+        <result property="actorId" column="actor_id"/>
+        <result property="actorRole" column="actor_role"/>
+        <result property="action" column="action"/>
+        <result property="resourceType" column="resource_type"/>
+        <result property="resourceId" column="resource_id"/>
+        <result property="detail" column="detail"/>
+        <result property="traceId" column="trace_id"/>
+        <result property="createdAt" column="created_at"/>
+    </resultMap>
+
+    <insert id="insert">
+        INSERT INTO audit_log (id, actor_id, actor_role, action, resource_type, resource_id, detail, trace_id,
+                               created_at)
+        VALUES (#{id}, #{actorId}, #{actorRole}, #{action}, #{resourceType}, #{resourceId}, #{detail}, #{traceId},
+                #{createdAt})
+    </insert>
+
+    <sql id="filters">
+        <where>
+            <if test="q.resourceType != null">AND resource_type = #{q.resourceType}</if>
+            <if test="q.resourceId != null">AND resource_id = #{q.resourceId}</if>
+            <if test="q.actorId != null">AND actor_id = #{q.actorId}</if>
+        </where>
+    </sql>
+
+    <select id="search" resultMap="auditLog">
+        SELECT id, actor_id, actor_role, action, resource_type, resource_id, detail, trace_id, created_at
+        FROM audit_log
+        <include refid="filters"/>
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{offset}, #{limit}
+    </select>
+
+    <select id="count" resultType="int">
+        SELECT COUNT(*) FROM audit_log
+        <include refid="filters"/>
+    </select>
+</mapper>

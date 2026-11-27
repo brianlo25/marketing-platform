@@ -90,11 +90,13 @@ flowchart BT
 
 | 模組 | 內容 |
 |---|---|
-| `marketing-common` | `ApiResponse`、`ErrorCode`／`BizException`、全域例外處理（servlet 版）、Snowflake ID 產生器與 worker ID 租約、`BusinessClock`（Asia/Taipei 業務日）、traceId 工具、個資遮罩、身分 header 解析與 `@RequireRole`、MQ 支援（訊息信封、冪等消費基底類別、應用層 DLQ、Outbox relay）、分頁物件。MQ／MyBatis 相關以 auto-configuration 提供，依 classpath 條件啟用 |
+| `marketing-common` | `ApiResponse`、`ErrorCode`／`BizException`、全域例外處理（servlet 版）、Snowflake ID 產生器與 worker ID 租約、`BusinessClock`（Asia/Taipei 業務日）、traceId 工具、個資遮罩、身分 header 解析與 `@RequireRole`、MQ 支援（訊息信封 `MqEnvelope`、冪等消費基底類別、應用層 DLQ、Outbox writer／relay）、管理端稽核（`audit_log` 寫入與查詢 API）、管理端建立類 API 冪等（`AdminIdempotency`）、排程鎖（`JobLock`，Redisson）、分頁物件。MQ／MyBatis／Redisson 相關以 auto-configuration 提供，依 classpath 與 `mkt.outbox.enabled`、`mkt.audit.enabled` 條件啟用；common 的 mapper XML 放在 `mapper/common/`，直接註冊到 MyBatis Configuration，不影響服務自己的 `@Mapper` 掃描 |
 | `marketing-api` | 各服務對內 Feign client 介面（`/internal/v1/**`）、跨服務 DTO（record）、MQ 訊息 payload（record）、Topic／Tag／Consumer Group 常數 |
 | 各服務 | 依第 2 節分層 |
 
 > gateway 是 WebFlux，不引入 common 中 servlet 相關的自動設定（以條件註解區隔）。
+>
+> **Redisson**：只引入 `org.redisson:redisson` 用戶端（不用 `redisson-spring-boot-starter`），由 common 依 Spring Boot 的 `RedisConnectionDetails` 建立 `RedissonClient`。Spring Data Redis 維持 Lettuce，Testcontainers 的 service connection 也同時適用於兩者。
 
 ---
 
@@ -154,6 +156,9 @@ sequenceDiagram
 ```
 
 - 狀態轉換由 domain 的 `CampaignStateMachine` 定義（純 Java，單元測試覆蓋所有合法／非法轉換）。
+- 交易邊界以 `TransactionTemplate` 明確界定：人群鎖定（Feign）在交易前、預熱與 Redis 狀態同步在提交後；交易內一起寫入 `campaign`、`campaign_status_log`、`outbox_message`、`audit_log`。
+- 狀態變更 API 天然冪等：活動已在該動作的目標狀態、且最後一筆歷程就是同一動作時，直接回傳目前狀態。
+- **M1 期間的人群鎖定**：audience-service 的引用 API 在 M3 實作；M1 以 `UnavailableAudienceReferenceAdapter` 佔位，有人群門檻的活動提交時回傳 `10010 AUDIENCE_REFERENCE_FAILED`（503），整合測試以 stub 替換。
 - DB 更新使用 `WHERE id=? AND status=? AND version=?`，避免多副本或併發操作重複轉換。
 - Redis 的 `meta.status` 在交易提交後更新；排程每分鐘再以 DB 為準同步一次，作為補償（例：下線後 Redis 更新失敗）。
 

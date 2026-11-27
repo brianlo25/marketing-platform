@@ -72,3 +72,31 @@
 - **mock-service（無 Redis）啟動失敗**：`ObjectProvider<StringRedisTemplate>` 的泛型在沒有 Redis 時無法解析；改為每種 worker ID 策略各自一個條件化設定類別，並加上 `FilteredClassLoader` 測試。
 - **回應多出 `success` 欄位**：record 的 `isSuccess()` 被序列化，加上 `@JsonIgnore` 與測試，維持 `{code, message, data, traceId}` 契約。
 - **本機 6379 被原生 Redis 佔用**：不動使用者的程式，改用 compose 的 port 變數。
+
+---
+
+## 2026-11-27 — M1 活動管理、狀態機、審核、預熱
+
+**指令**：「好，分開 commit，然後進入 M1，人群用 stub」；中途：「里程碑通過驗證，完成定義後，commit 後直接往下推進」（之後的里程碑完成 DoD 即 commit 並繼續，不再停在 Gate）
+
+**AI 的處理**
+
+- 先把 Phase 1 文件與 M0 分成兩個 commit。
+- common 新增：管理端身分 header＋`@RequireRole`（`/api/v1/admin/**` 一律要求身分）、`MqEnvelope`、Outbox writer／relay、`audit_log` 寫入與查詢 API、管理端建立類 API 冪等、Redisson `JobLock`、RocketMQ 測試容器。
+- campaign：純 Java 的 domain（狀態機、聚合、提交驗證、預算成本）、MyBatis 持久層（V2 migration）、Redis 預熱（Lua）、生命週期排程、管理端與內部 API。
+- 人群鎖定依指示用 stub：正式環境佔位實作回 `10010`，測試以 `@Primary` stub 替換。
+
+**決策**
+
+- **草稿可不完整**：PRD US-01「提交時檢查必填欄位」，所以草稿只要求 `name`、`playType`，相關欄位在 DB 允許 NULL。
+- **Redisson 只用 client**：`redisson-spring-boot-starter` 會用自己的 connection factory 取代 Lettuce，改由 common 從 `RedisConnectionDetails` 建 client。
+- **common 的 mapper 不用 scanner 註冊**：用 `@MapperScan` 會讓服務自己的 `@Mapper` 自動掃描失效，改為 `ConfigurationCustomizer` 直接解析 `mapper/common/*.xml`。
+- **`MqEnvelope` 放 common**：Outbox writer 需要它，而 api 依賴 common（反向不行）；04-mq 已同步。
+- **預熱狀態不遞增 version**：避免排程寫入與營運的樂觀鎖衝突；`updateLifecycle` 也不再寫預熱欄位，避免舊物件覆蓋。
+- **只禁止自己核准**：PRD CMP-005 只限制核准，初稿也禁止自己駁回，已移除以免擴充範圍。
+- **測試不改時鐘**：worker 租約以注入的 `Clock` 判斷是否過期，偏移時鐘會讓 ID 產生器拒絕服務；改用幾秒後結束的活動＋Awaitility。
+
+**過程中的問題與修正**
+
+- Bash heredoc 遇到部分 Java 內容會整段解析失敗（未寫入任何檔案），改用檔案寫入工具。
+- RocketMQ 沒有官方 Testcontainers 模組：自建單一容器（namesrv＋broker），broker 監聽與主機相同的固定 port 並宣告 `127.0.0.1`，store 放 tmpfs；一次就通過。

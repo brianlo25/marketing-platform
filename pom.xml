@@ -88,21 +88,11 @@
                 <artifactId>rocketmq-spring-boot-starter</artifactId>
                 <version>${rocketmq-spring-boot.version}</version>
             </dependency>
+            <!-- Plain Redisson client for locks and rate limiters; Spring Data Redis keeps using Lettuce.
+                 The client bean is built by marketing-common from Boot's RedisConnectionDetails. -->
             <dependency>
                 <groupId>org.redisson</groupId>
-                <artifactId>redisson-spring-boot-starter</artifactId>
-                <version>${redisson.version}</version>
-                <exclusions>
-                    <!-- the starter pulls the adapter for the newest Spring Data Redis; Boot 3.2 ships Spring Data Redis 3.2 -->
-                    <exclusion>
-                        <groupId>org.redisson</groupId>
-                        <artifactId>redisson-spring-data-35</artifactId>
-                    </exclusion>
-                </exclusions>
-            </dependency>
-            <dependency>
-                <groupId>org.redisson</groupId>
-                <artifactId>redisson-spring-data-32</artifactId>
+                <artifactId>redisson</artifactId>
                 <version>${redisson.version}</version>
             </dependency>
             <dependency>

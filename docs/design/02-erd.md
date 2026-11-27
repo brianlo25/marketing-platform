@@ -20,7 +20,7 @@
   需要軟刪除的表另加 `deleted TINYINT NOT NULL DEFAULT 0`；只寫不改的記錄表（log、流水）只有 `created_at`。
 - 時間一律 UTC，`DATETIME(3)`；金額 `DECIMAL(18,2)`；列舉以 `VARCHAR(32)` 儲存名稱（可讀性優先）。
 - JSON 欄位使用 MySQL `JSON` 型別，只存「整體讀寫、不需要被條件查詢」的結構。
-- Flyway：每個服務 `resources/db/migration/V1__init.sql` 起算；已合入的 migration 不修改。
+- Flyway：每個服務 `V1__create_infrastructure_tables.sql`（0.1 的基礎表）起算，業務表依里程碑新增（campaign：`V2__create_campaign_tables.sql`）；已合入的 migration 不修改。
 
 ### 0.1 每個 schema 都有的基礎表
 
@@ -38,7 +38,7 @@
 | `topic` | VARCHAR(64) | |
 | `tag` | VARCHAR(64) | |
 | `msg_key` | VARCHAR(128) | RocketMQ keys，用於查詢與消費冪等 |
-| `payload` | MEDIUMTEXT | JSON 信封（含 traceparent） |
+| `payload` | MEDIUMTEXT | `{"headers": {"traceparent": …}, "body": <MqEnvelope>}`：送出時 body 為訊息內容、headers 為 user property |
 | `status` | VARCHAR(16) | `NEW` → `SENT`；送出失敗累計 `retry_count`，超過 10 次 → `FAILED`（告警，可由 DLQ API 重送） |
 | `retry_count` | INT | |
 | `next_retry_at` | DATETIME(3) | 退避：1s、2s、4s… 上限 60s |
@@ -96,6 +96,8 @@ erDiagram
 
 ### 1.1 `campaign` 活動
 
+> 草稿可以不完整（PRD US-01）：`start_at`、`end_at`、`limit_total` 允許 NULL，提交驗證保證 PENDING_REVIEW 之後一定有值。`preheat_status`／`preheated_at` 是技術欄位，更新時不遞增 `version`，避免與營運的樂觀鎖衝突。
+
 | 欄位 | 型別 | 說明 |
 |---|---|---|
 | `id` | BIGINT PK | |
@@ -133,6 +135,8 @@ erDiagram
 - `idx_mutex_group (mutex_group)`
 
 ### 1.2 `campaign_prize` 獎品（含券規格）
+
+> 草稿可以不完整：`stock_total`、`coupon_type`、`valid_type` 允許 NULL，由提交驗證檢查。編輯草稿時整批刪除後重建獎品（ID 會改變）。
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|

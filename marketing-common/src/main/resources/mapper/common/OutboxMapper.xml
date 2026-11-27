@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.common.outbox.OutboxMapper">
+
+    <resultMap id="outboxMessage" type="com.example.marketing.common.outbox.OutboxMessage">
+        <id property="id" column="id"/>
+        <result property="topic" column="topic"/>
+        <result property="tag" column="tag"/>
+        <result property="msgKey" column="msg_key"/>
+        <result property="payload" column="payload"/>
+        <result property="status" column="status"/>
+        <result property="retryCount" column="retry_count"/>
+        <result property="nextRetryAt" column="next_retry_at"/>
+        <result property="sentAt" column="sent_at"/>
+        <result property="createdAt" column="created_at"/>
+    </resultMap>
+
+    <sql id="columns">id, topic, tag, msg_key, payload, status, retry_count, next_retry_at, sent_at, created_at</sql>
+
+    <insert id="insert">
+        INSERT INTO outbox_message (<include refid="columns"/>)
+        VALUES (#{id}, #{topic}, #{tag}, #{msgKey}, #{payload}, #{status}, #{retryCount}, #{nextRetryAt},
+                #{sentAt}, #{createdAt})
+    </insert>
+
+    <select id="findById" resultMap="outboxMessage">
+        SELECT <include refid="columns"/> FROM outbox_message WHERE id = #{id}
+    </select>
+
+    <select id="findDue" resultMap="outboxMessage">
+        SELECT <include refid="columns"/>
+        FROM outbox_message
+        WHERE status = 'NEW' AND next_retry_at &lt;= #{now}
+        ORDER BY next_retry_at
+        LIMIT #{limit}
+    </select>
+
+    <update id="claim">
+        UPDATE outbox_message
+        SET next_retry_at = #{leaseUntil}
+        WHERE id = #{id} AND status = 'NEW' AND next_retry_at = #{expectedNextRetryAt}
+    </update>
+
+    <update id="markSent">
+        UPDATE outbox_message
+        SET status = 'SENT', sent_at = #{sentAt}
+        WHERE id = #{id} AND status = 'NEW'
+    </update>
+
+    <update id="markFailedAttempt">
+        UPDATE outbox_message
+        SET retry_count = #{retryCount}, next_retry_at = #{nextRetryAt}, status = #{status}
+        WHERE id = #{id} AND status = 'NEW'
+    </update>
+
+    <select id="countByStatus" resultType="long">
+        SELECT COUNT(*) FROM outbox_message WHERE status = #{status}
+    </select>
+
+    <delete id="deleteSentBefore">
+        DELETE FROM outbox_message
+        WHERE status = 'SENT' AND created_at &lt; #{before}
+        LIMIT #{limit}
+    </delete>
+</mapper>

@@ -137,7 +137,11 @@
 }
 ```
 
-- 草稿階段只做格式驗證（Jakarta Validation）；PRD 6.1 的業務驗證在 `submit` 執行，一次回傳全部違規項目。
+- 草稿階段只做格式驗證（Jakarta Validation）：必填只有 `name`、`playType`，其他欄位可以先不填；PRD 6.1 的業務驗證（必填齊全、時間、獎品數量與機率、券規格、預算）在 `submit` 執行，一次回傳全部違規項目（`10004`，`data` 為 `[{field, message}]`）。
+- `PUT` 需帶 `version`；版本不符回傳 `90006`。
+- 狀態變更 API（submit、withdraw、approve、reject、offline、preheat）回傳 `{id, status, preheatStatus, version}`。核准後立即預熱，預熱失敗不影響核准結果（`preheatStatus = FAILED`，排程重試）。
+- 列表項目為摘要：`{id, name, playType, status, startAt, endAt, preheatStatus, prizeCount, createdBy, createdAt, updatedAt, version}`。
+- 詳情中的 Long 欄位（ID、`remainingRealtime`）與其他 API 一樣以字串輸出。
 - `validity` 為 `{ "type": "FIXED", "from": "...", "to": "..." }` 或 `{ "type": "RELATIVE", "days": 7 }`。
 
 **活動成效 `GET /stats` response `data`**
