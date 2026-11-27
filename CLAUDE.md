@@ -28,7 +28,7 @@
 |---|---|---|
 | Phase 1-1 | `docs/PRD.md` | 使用者審閱 PRD |
 | Phase 1-2 | `docs/design/`（架構、ERD、API、MQ、Redis Key 設計） | 使用者審閱設計 |
-| Phase 2 | 依 Milestone（見第 9 節）逐一實作 | 每個 Milestone 完成後回報並等待確認 |
+| Phase 2 | 依 Milestone（見第 9 節）逐一實作 | 每個 Milestone 完成後直接進行下一個直到結束 |
 
 ### 通用守則
 - **PRD 是需求的唯一依據**。實作時發現 PRD 不足或矛盾，先提出、更新 PRD，不要自行擴充範圍。
