@@ -100,7 +100,7 @@ class EligibilityIT extends IntegrationTestBase {
         withAudience.put("audience", Map.of("audienceId", "1", "versionNo", 1));
         JsonNode audience = objectMapper.readTree(rest.postForEntity("/internal/v1/eligibility/check", withAudience,
                 String.class).getBody());
-        assertThat(audience.path("code").asInt()).as("audience matching arrives in M3").isEqualTo(90007);
+        assertThat(audience.path("code").asInt()).as("audience 1 does not exist").isEqualTo(20010);
     }
 
     @Test

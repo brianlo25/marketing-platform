@@ -4,18 +4,40 @@
 
 ## 目前階段
 
-**Phase 2 – M2 參與與發獎**：已完成並 commit；依使用者指示（完成 DoD 即 commit 並繼續），接著進行 M3。
+**Phase 2 – M3 人群**：已完成並 commit；依使用者指示（完成 DoD 即 commit，一路做到 M8），接著進行 M4。
 
 | 階段 | 狀態 |
 |---|---|
-| Phase 1-1 PRD | ✅ v1.1（v1.0 確認；v1.1 納入設計釐清 C1–C9） |
+| Phase 1-1 PRD | ✅ v1.3（v1.0 確認；之後的版本為實作中的釐清，見變更記錄） |
 | Phase 1-2 設計（`docs/design/`、ADR 0001–0007） | ✅ 已確認 |
 | M0 專案骨架 | ✅ 已確認 |
 | M1 活動 CRUD、狀態機、審核、預熱 | ✅ 完成 |
 | M2 參與、扣庫存、冪等、防刷、落庫、對帳、發獎 | ✅ 完成 |
-| M3–M8 | 未開始 |
+| M3 人群：標籤、規則樹、快照、動態判斷、版本化 | ✅ 完成 |
+| M4–M8 | 未開始 |
 
 ## 已完成
+
+### M3（2026-11-27）
+
+- **標籤**（AUD-001）：Flyway `V3` seed 7 個內建屬性標籤與 5 個行為事件標籤；自訂標籤（`CUSTOM`）建立、修改（ENUM 選項只能新增，內建標籤只能改名稱與描述）、批次寫入值（每批 ≤ 1,000，型別檢查，`null` 刪除）。
+- **規則樹**（AUD-004、ADR-0007）：domain 的 `RuleTreeCompiler`（一次回傳全部違規與節點路徑：標籤存在且啟用、運算子符合型別、值的型別與 ENUM 選項、深度 ≤ 5、條件 ≤ 30、近 N 天 1–90、`SUM` 只限 `ORDER_PAID`）與 `RuleEvaluator`（純 Java；動態判斷、快照、人數預估共用）。
+- **人群與版本**（AUD-005、006）：建立產生 v1，改規則產生不可變的 vN+1；停用、啟用、刪除（被引用時 `20012`）、版本歷史、引用查詢；建立支援 `Idempotency-Key`；稽核記錄。
+- **快照**（AUD-007）：非同步計算（每 5 秒；每頁 1,000 人、成員每批 500 筆、心跳與進度）；條件更新認領＋單一快照 Redisson 鎖，多副本不重複計算；中斷 5 分鐘自動重算；上限 200 萬人；游標分頁讀取成員；30 天後清除（被引用者保留）。
+- **動態判斷**（AUD-008）：單人／批次（≤ 100）依版本或快照判斷，結果快取 60 秒，規則版本快取 1 小時；指標 `mkt_audience_match_seconds{mode}`、`mkt_audience_snapshot_seconds`。
+- **人數預估**（AUD-009）：20 萬人以下全量計算，以上以 `MOD(user_id, k)` 抽樣約 2 萬人。
+- **名單匯入**（AUD-010）：CSV（≤ 10 萬行）建立 STATIC 人群並直接完成快照。
+- **用戶標籤查詢**（AUD-011）：所有屬性標籤值與近 30 天行為統計。
+- **行為聚合**（AUD-003）：`GID_AUDIENCE_USER_EVENT`（`PAGE_VIEW`、`CART_ADD`、`LOGIN`、`ORDER_PAID`）與 `GID_AUDIENCE_PARTICIPATION` 依「用戶 × 事件 × 業務日」累計次數與金額，`mq_consume_record` 同交易保證冪等；`ORDER_PAID` 同時累計訂單數並清除門檻快取。
+- **全量同步**（AUD-002）：管理 API 觸發、排程執行、每頁 500 人（mock `GET /internal/v1/users`）、游標續傳、失敗重試 3 次、一次只能有一個任務；以 `source_updated_at` 防止覆蓋較新的資料。
+- **人群引用與活動串接**（CMP-203）：`/internal/v1/audiences/{id}/references` 鎖定（DYNAMIC 鎖版本、STATIC 鎖最新完成快照）與釋放；campaign 以 `FeignAudienceReferenceAdapter` 取代 M1 的佔位實作；eligibility 加上人群判斷。草稿刪除時也釋放引用。
+- **reach 用的對內 API**：批次判斷、建立任務快照、快照狀態與成員分頁（M4 使用）。
+- **mock-service**：`GET /internal/v1/users`（全量同步）、`POST /mock/v1/events`、`/mock/v1/events/batch`（行為事件，可指定過去時間）。
+- **修正**：campaign 呼叫 audience 的 Feign 逾時設定以服務名稱為 key，實際上沒有生效（OpenFeign 以 `contextId` 查設定），改為 `audienceInternalClient`，並補上「audience 700ms 才回應必須 fail-closed」的測試（另一個 `fix:` commit）。
+- **PRD v1.3**：規則樹深度含葉節點；屬性值缺漏時條件不成立。
+- **測試**：`mvn clean verify` 通過，共 257 個測試、0 失敗（common 52＋11、gateway 2、campaign 86＋37、audience 33＋24、reach 5、mock 7），約 8 分鐘。
+  - 單元：規則判斷（有序 ENUM、字串與清單、年齡與註冊日、台北業務日、新客、缺值、自訂標籤、行為視窗含今天、巢狀 AND／OR）、規則驗證（路徑、深度、條件數、運算子、型別、停用標籤）、人群版本、CSV 解析。
+  - 整合：2 萬人快照與獨立計算的期望名單完全一致、游標分頁不重複、規則改版後舊快照不變、人數預估與快照一致、中斷重算、**4 個 worker 併發計算 3 個快照各只算一次**、行為事件冪等（重送不重算）與**同一用戶 300 個併發事件全部計入**、訂單數與新客失效、參與事件、動態判斷與 eligibility 人群門檻、規則快取、引用鎖定／釋放／刪除保護／停用、建立冪等、匯入、全量同步（分頁、失敗重試、不覆蓋較新資料、同時只有一個任務）、campaign 鎖定 STATIC／DYNAMIC 與錯誤對應、mock 用戶清單與行為事件。
 
 ### M2（2026-11-27）
 
@@ -69,22 +91,24 @@
 
 ## 進行中
 
-- M3 人群：標籤、規則樹、靜態快照、動態判斷、條件版本化，以及活動人群門檻（CMP-203）串接。
+- M4 觸達基礎：模板、定時批量任務、分片派發、mock 通道、回執。
 
 ## 下一步
 
-1. **M3**：標籤定義（內建標籤 seed）、行為日聚合（`MKT_USER_EVENT`、`MKT_CAMPAIGN_PARTICIPATED`）、規則樹驗證與記憶體判斷（ADR-0007）、人群 CRUD 與版本、快照計算、動態判斷、人群引用 API；campaign 把 `UnavailableAudienceReferenceAdapter` 換成 Feign adapter，eligibility 加上人群判斷；全量同步（`/internal/v1/users`）。
+1. **M4**：reach-service 模板（變數替換、通道字數限制）、觸達任務與排程（ADR-0003：任務表＋排程掃描＋定時訊息）、執行批次取得人群快照（STATIC 用鎖定快照、DYNAMIC 用 M3 的任務快照 API）、每片 500 人的 `MKT_REACH_DISPATCH`、mock 通道 API 與通道設定、送達回執 `MKT_REACH_RECEIPT`。
 
 ## 已知問題
 
 - **本機 TLS**：這台機器的 JVM 無法驗證 Maven Central 的憑證（疑似防毒或代理程式攔截），以 `MAVEN_OPTS=-Djavax.net.ssl.trustStoreType=Windows-ROOT` 執行 Maven；本機設定，不寫進 repo。
 - **本機 port 衝突**：原生 `redis-server` 佔用 `127.0.0.1:6379`，本機 `deploy/.env` 把 compose 的 Redis 改到 16379。
 - **本機 Docker 磁碟 I/O 很慢**：compose 的 MySQL 初始化約 4–5 分鐘；測試容器用 tmpfs，不受影響。
-- **有人群門檻的活動暫時無法提交**（10010）；audience 的門檻判斷收到人群參數時回 503。M3 解除。
-- **新客的「沒有已付款訂單」**：`total_order_count` 由 `ORDER_PAID` 累加，mock 訂單在 M5 才有，目前新客只看註冊 30 天內。
+- **新客的「沒有已付款訂單」**：audience 已會依 `ORDER_PAID` 累加 `total_order_count`（M3），但 mock 的下單 API 在 M5 才有，所以目前實際上只看註冊 30 天內。
+- **行為資料保留 90 天**（PRD AUD-003）：90 天前的 `user_behavior_daily` 清除排程屬 P2，尚未實作；規則視窗最多 90 天，所以不影響判斷結果，只影響資料量。
+- **快照計算目前單執行緒逐頁**：2 萬人約 2 秒（推估 10 萬人約 10 秒、200 萬人約 4 分鐘，符合 PRD 7.1）；正式的 10 萬人量測在 M7 壓測腳本。
+- **全量同步不回補訂單數**：mock 的用戶清單沒有訂單資料，`total_order_count` 只來自 `ORDER_PAID` 事件。
 - **延後結束時間後 Redis 更新失敗**：DB 已更新但 Redis `meta.endAt` 仍為舊值時，參與會在舊時間停止（只會提早、不會延後）；需由 ADMIN 執行手動預熱（`/preheat`）修正。之後可讓生命週期排程一併同步 `endAt`。
 - **本地交易結果不明的極端情況**：Lua 逾時但其實稍後執行成功時，用戶會看到「系統忙碌」而參與仍落庫（ADR-0002 實作補充）。
 - 活動成效統計（CMP-310）、券到期提醒（CMP-308）、核銷（CMP-309）在 M5。
 - `RocketMqContainer` 讓 broker 宣告 Docker 主機位址；遠端 Docker（非本機）時 `mqadmin` 從容器內連回該位址可能失敗，CI 若使用遠端 Docker 需調整。
-- Spring Cloud Kubernetes 尚未加入：本機以 `spring.cloud.discovery.client.simple.instances` 指定 audience 位址（`MKT_AUDIENCE_URL`），K8s 服務發現在 M7。
+- Spring Cloud Kubernetes 尚未加入：本機以 `spring.cloud.discovery.client.simple.instances` 指定位址（campaign → audience：`MKT_AUDIENCE_URL`；audience → mock：`MKT_MOCK_URL`），K8s 服務發現在 M7。
 - mock-service 採用簡化的套件結構（模擬元件，不套用四層架構）。

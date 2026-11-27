@@ -65,7 +65,7 @@ flowchart LR
 |---|---|---|---|
 | marketing-gateway | 路由、JWT 驗證（admin／app 分開）、依 IP／用戶限流、注入身分 header、阻擋 `/internal/**` | 無（Redis 限流計數） | Redis |
 | campaign-service | 活動 CRUD、狀態機、審核、預熱、參與（Lua 扣減）、落庫、發獎、對帳、黑名單、券包、核銷、到期掃描 | `mkt_campaign` | audience（eligibility、人群鎖定） |
-| audience-service | 標籤定義、用戶屬性副本、行為日聚合、規則樹、版本、快照、動態判斷、參與門檻判斷（M2 先提供用戶屬性副本與等級／新客判斷） | `mkt_audience` | mock（全量同步） |
+| audience-service | 標籤定義、用戶屬性副本（事件＋全量同步）、行為日聚合、規則樹、版本、快照、動態判斷、人群引用、參與門檻判斷 | `mkt_audience` | mock（全量同步） |
 | reach-service | 模板、觸達任務、執行批次與分片、頻控、勿擾、去重、通道限流與重試、回執、站內信、轉換歸因、全域設定 | `mkt_reach` | audience（快照、判斷）、mock（聯絡資訊、通道） |
 | mock-service | 會員資料產生與查詢、行為事件產生、訂單付款模擬、4 個通道商模擬（延遲／失敗率／QPS）、開發用 JWT 簽發 | `mkt_mock` | 無 |
 
@@ -158,7 +158,7 @@ sequenceDiagram
 - 狀態轉換由 domain 的 `CampaignStateMachine` 定義（純 Java，單元測試覆蓋所有合法／非法轉換）。
 - 交易邊界以 `TransactionTemplate` 明確界定：人群鎖定（Feign）在交易前、預熱與 Redis 狀態同步在提交後；交易內一起寫入 `campaign`、`campaign_status_log`、`outbox_message`、`audit_log`。
 - 狀態變更 API 天然冪等：活動已在該動作的目標狀態、且最後一筆歷程就是同一動作時，直接回傳目前狀態。
-- **M1 期間的人群鎖定**：audience-service 的引用 API 在 M3 實作；M1 以 `UnavailableAudienceReferenceAdapter` 佔位，有人群門檻的活動提交時回傳 `10010 AUDIENCE_REFERENCE_FAILED`（503），整合測試以 stub 替換。
+- **人群鎖定**（M3）：`FeignAudienceReferenceAdapter` 呼叫 `POST /internal/v1/audiences/{id}/references`（timeout 1s／2s、熔斷 `audience-reference`）。audience 回 4xx（人群不存在、停用、STATIC 沒有完成的快照）→ `10004`，不計入熔斷失敗；連線失敗、逾時、5xx → `10010`（503）。活動結束、下線、草稿刪除時釋放（盡力而為，失敗只記 log）。
 - DB 更新使用 `WHERE id=? AND status=? AND version=?`，避免多副本或併發操作重複轉換。
 - Redis 的 `meta.status` 在交易提交後更新；排程每分鐘再以 DB 為準同步一次，作為補償（例：下線後 Redis 更新失敗）。
 
@@ -298,6 +298,10 @@ sequenceDiagram
 
 - 規則判斷在記憶體中執行，靜態快照與動態判斷共用 domain 的 `RuleEvaluator`，見 [ADR-0007](../adr/0007-audience-rule-evaluation-in-memory.md)。
 - `RUNNING` 超過 5 分鐘沒有心跳視為中斷，重置為 `PENDING`，重新計算前先刪除該快照已寫入的成員。
+- 多副本：重置過期快照在 `snapshot-scan-job` 鎖內執行；計算時先取得該快照的鎖再以條件更新 PENDING → RUNNING，所以同一快照不會被同時計算，不同快照可由不同副本並行。
+- 成員總數超過上限（`mkt.audience.snapshot.max-size`，預設 200 萬）時清除已寫入的成員並標記 `FAILED`。
+- 實測（整合測試，Testcontainers MySQL）：2 萬人規則含屬性、自訂標籤與兩個行為條件，約 2 秒完成。
+- 完成後 30 天由每小時的清除排程刪除（被引用的快照保留）。
 
 ### 3.6 定時批量觸達
 

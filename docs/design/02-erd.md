@@ -381,7 +381,7 @@ erDiagram
 
 索引：`uk_user_event_date (user_id, event_type, biz_date)`（`INSERT … ON DUPLICATE KEY UPDATE event_count = event_count + 1`）、`idx_biz_date (biz_date)`（清除 90 天前資料，P2）。
 
-> 累加不是天然冪等，因此行為消費端在同一交易中寫入 `mq_consume_record(eventId)`。
+> 累加不是天然冪等，因此行為消費端在同一交易中寫入 `mq_consume_record(eventId)`（`CAMPAIGN_PARTICIPATED` 以 `participationId` 為 key）。`ORDER_PAID` 同一交易另外更新 `user_profile.total_order_count`、`first_paid_at`、`last_paid_at`；用戶副本還沒有該用戶時拋出可重試例外，等註冊事件先到。
 
 ### 2.5 `audience` 人群
 
@@ -429,10 +429,13 @@ erDiagram
 | `heartbeat_at` | DATETIME(3) NULL | RUNNING 心跳 |
 | `error_message` | VARCHAR(1024) NULL | |
 | `started_at` / `finished_at` | DATETIME(3) NULL | |
-| `expire_at` | DATETIME(3) | 完成後 30 天；被引用時不清除 |
+| `expire_at` | DATETIME(3) NULL | 完成（含 FAILED）後 30 天；被引用時不清除 |
+| `created_by` | VARCHAR(64) | 管理者 ID；任務快照為 `reach-service` |
 | 共通欄位 | | |
 
-索引：`idx_audience_created (audience_id, created_at)`、`idx_status_heartbeat (status, heartbeat_at)`。
+索引：`idx_audience_created (audience_id, created_at)`、`idx_status_heartbeat (status, heartbeat_at)`、`idx_expire_at (expire_at)`（清除排程）。
+
+> 計算方式：PENDING → RUNNING 是條件更新，計算時另持有 `mkt:audience:lock:snapshot:{id}`，所以多副本不會同時計算同一個快照；重新計算前先刪除已寫入的成員。最新快照過期被清除時，`audience.latest_snapshot_id` 一併清空（STATIC 人群需重新產生快照才能被新的引用選擇）。
 
 ### 2.8 `audience_snapshot_member` 快照成員
 
@@ -457,7 +460,7 @@ erDiagram
 | `active` | TINYINT | 引用方結束（活動結束、任務完成）後由引用方釋放 |
 | 共通欄位 | | |
 
-索引：`uk_ref (ref_type, ref_id)`（重複鎖定為 upsert）、`idx_audience_active (audience_id, active)`（刪除檢查）。
+索引：`uk_ref (ref_type, ref_id)`（重複鎖定為 upsert；活動改了人群後重新提交時，引用會改指向新人群）、`idx_audience_active (audience_id, active)`（刪除檢查）、`idx_snapshot_active (snapshot_id, active)`（快照清除檢查）。
 
 ### 2.10 `user_sync_job` 全量同步任務
 
@@ -465,11 +468,19 @@ erDiagram
 |---|---|---|
 | `id` | BIGINT PK | |
 | `status` | VARCHAR(16) | `PENDING`、`RUNNING`、`COMPLETED`、`FAILED` |
-| `cursor` | BIGINT | 已同步到的 user_id |
+| `cursor_id` | BIGINT | 已同步到的 user_id（`CURSOR` 是 MySQL 保留字，所以不用 `cursor`）；中斷後從這裡繼續 |
 | `synced_count` | INT | |
+| `heartbeat_at` | DATETIME(3) NULL | RUNNING 心跳；超過 5 分鐘沒有更新可被接手 |
 | `error_message` | VARCHAR(1024) NULL | |
 | `started_at` / `finished_at` | DATETIME(3) NULL | |
+| `created_by` | VARCHAR(64) | |
 | 共通欄位 | | |
+
+索引：`idx_status (status)`。同一時間只會有一個 PENDING／RUNNING 任務（建立時檢查，回 `20040`）。
+
+### 2.11 `audit_log`
+
+與 campaign 相同結構（1.9），記錄標籤、人群、快照、匯入、全量同步等管理端寫入操作。
 
 ---
 

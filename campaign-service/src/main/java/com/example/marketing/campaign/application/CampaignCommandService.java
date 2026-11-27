@@ -120,6 +120,14 @@ public class CampaignCommandService {
             auditLog.write(admin, "CAMPAIGN_DELETE", RESOURCE_TYPE, Long.toString(id),
                     detail("name", campaign.getName()));
         });
+        // a draft that was submitted and sent back still holds its reference; release is idempotent
+        if (campaign.getAudienceId() != null) {
+            try {
+                audienceReferences.release(campaign.getAudienceId(), id);
+            } catch (RuntimeException e) {
+                log.warn("Cannot release audience {} of deleted campaign {}", campaign.getAudienceId(), id, e);
+            }
+        }
     }
 
     /**

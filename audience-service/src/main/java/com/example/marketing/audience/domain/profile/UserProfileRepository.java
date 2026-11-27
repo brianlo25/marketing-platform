@@ -2,6 +2,8 @@ package com.example.marketing.audience.domain.profile;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -26,4 +28,22 @@ public interface UserProfileRepository {
      */
     boolean applyChanges(long userId, MemberLevel memberLevel, String gender, LocalDate birthDate, String city,
                          Instant sourceUpdatedAt, Instant now);
+
+    /**
+     * Counts one paid order ({@code total_order_count + 1}, first/last paid time).
+     *
+     * @return {@code false} when the user is unknown
+     */
+    boolean recordPaidOrder(long userId, Instant paidAt, Instant now);
+
+    List<UserProfile> findByIds(Collection<Long> userIds);
+
+    /**
+     * Next page in ascending user id order.
+     *
+     * @param sampleModulo when not {@code null}, only users with {@code user_id % sampleModulo == 0}
+     */
+    List<UserProfile> findPage(long afterUserId, int limit, Integer sampleModulo);
+
+    int count();
 }

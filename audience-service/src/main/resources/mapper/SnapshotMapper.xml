@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.audience.infrastructure.persistence.SnapshotMapper">
+
+    <sql id="columns">
+        id, audience_id, version_no, purpose, status, total_count, scanned_users, heartbeat_at, error_message,
+        started_at, finished_at, expire_at, created_by, created_at, updated_at, version
+    </sql>
+
+    <insert id="insert">
+        INSERT INTO audience_snapshot (<include refid="columns"/>)
+        VALUES (#{id}, #{audienceId}, #{versionNo}, #{purpose}, #{status}, #{totalCount}, #{scannedUsers},
+                #{heartbeatAt}, #{errorMessage}, #{startedAt}, #{finishedAt}, #{expireAt}, #{createdBy},
+                #{createdAt}, #{updatedAt}, 0)
+    </insert>
+
+    <select id="findById" resultType="com.example.marketing.audience.infrastructure.persistence.SnapshotPO">
+        SELECT <include refid="columns"/> FROM audience_snapshot WHERE id = #{id}
+    </select>
+
+    <select id="listByAudience" resultType="com.example.marketing.audience.infrastructure.persistence.SnapshotPO">
+        SELECT <include refid="columns"/> FROM audience_snapshot
+        WHERE audience_id = #{audienceId} ORDER BY created_at DESC, id DESC LIMIT #{limit}
+    </select>
+
+    <select id="findPendingIds" resultType="long">
+        SELECT id FROM audience_snapshot WHERE status = 'PENDING' ORDER BY created_at, id LIMIT #{limit}
+    </select>
+
+    <update id="claim">
+        UPDATE audience_snapshot
+        SET status = 'RUNNING', started_at = #{now}, heartbeat_at = #{now}, scanned_users = 0, total_count = 0,
+            error_message = NULL, updated_at = #{now}, version = version + 1
+        WHERE id = #{id} AND status = 'PENDING'
+    </update>
+
+    <update id="progress">
+        UPDATE audience_snapshot
+        SET scanned_users = #{scannedUsers}, total_count = #{totalCount}, heartbeat_at = #{now}, updated_at = #{now}
+        WHERE id = #{id} AND status = 'RUNNING'
+    </update>
+
+    <update id="complete">
+        UPDATE audience_snapshot
+        SET status = 'COMPLETED', total_count = #{totalCount}, scanned_users = #{scannedUsers},
+            heartbeat_at = #{now}, finished_at = #{now}, expire_at = #{expireAt}, updated_at = #{now},
+            version = version + 1
+        WHERE id = #{id} AND status = 'RUNNING'
+    </update>
+
+    <update id="fail">
+        UPDATE audience_snapshot
+        SET status = 'FAILED', error_message = #{errorMessage}, finished_at = #{now}, expire_at = #{expireAt},
+            updated_at = #{now}, version = version + 1
+        WHERE id = #{id} AND status IN ('PENDING', 'RUNNING')
+    </update>
+
+    <update id="resetStale">
+        UPDATE audience_snapshot
+        SET status = 'PENDING', error_message = 'interrupted; recomputing', updated_at = #{now},
+            version = version + 1
+        WHERE status = 'RUNNING' AND heartbeat_at &lt; #{before}
+    </update>
+
+    <insert id="insertMembers">
+        INSERT IGNORE INTO audience_snapshot_member (id, snapshot_id, user_id)
+        VALUES
+        <foreach collection="members" item="m" separator=",">(#{m.id}, #{m.snapshotId}, #{m.userId})</foreach>
+    </insert>
+
+    <delete id="deleteMembers">
+        DELETE FROM audience_snapshot_member WHERE snapshot_id = #{snapshotId} LIMIT #{limit}
+    </delete>
+
+    <select id="findMembers" resultType="long">
+        SELECT user_id FROM audience_snapshot_member
+        WHERE snapshot_id = #{snapshotId} AND user_id IN
+        <foreach collection="userIds" item="u" open="(" separator="," close=")">#{u}</foreach>
+    </select>
+
+    <select id="members" resultType="long">
+        SELECT user_id FROM audience_snapshot_member
+        WHERE snapshot_id = #{snapshotId} AND user_id &gt; #{afterUserId}
+        ORDER BY user_id LIMIT #{limit}
+    </select>
+
+    <select id="findExpired" resultType="com.example.marketing.audience.infrastructure.persistence.SnapshotPO">
+        SELECT <include refid="columns"/> FROM audience_snapshot
+        WHERE expire_at &lt; #{now} AND status IN ('COMPLETED', 'FAILED')
+        ORDER BY expire_at LIMIT #{limit}
+    </select>
+
+    <delete id="delete">
+        DELETE FROM audience_snapshot WHERE id = #{id}
+    </delete>
+</mapper>

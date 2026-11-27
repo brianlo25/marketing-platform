@@ -6,7 +6,6 @@ import com.example.marketing.common.test.RocketMqContainer;
 import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import org.springframework.context.annotation.Import;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.GenericContainer;
@@ -16,14 +15,12 @@ import org.testcontainers.lifecycle.Startables;
 /**
  * Base class for integration tests: MySQL ({@code mkt_campaign}), Redis and RocketMQ containers shared by all tests
  * of the module (singleton containers, started once per JVM). Scheduled jobs are off; tests run them directly.
- * The audience reference port is replaced by {@link StubAudienceReferencePort}; eligibility goes through the
- * real Feign client to {@link AudienceStub}.
+ * audience-service is {@link AudienceStub}: eligibility and references go through the real Feign clients.
  */
 // Metrics export and tracing are off in tests by default; the skeleton tests verify both.
 @AutoConfigureObservability
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = "mkt.campaign.jobs.enabled=false")
-@Import(StubAudienceReferencePort.class)
 public abstract class IntegrationTestBase {
 
     @ServiceConnection

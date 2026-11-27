@@ -128,3 +128,32 @@
 - 抽獎測試同一用戶 1 秒內連發 3 次，被每秒 2 次的用戶級限流擋下（正確行為），測試改為跨秒送出。
 - 對帳「補回用戶計數」在 user-total key 不存在時不會寫入，導致修正失效；改為建立 key 並沿用 meta 的到期時間。
 - Bash heredoc 仍會整段解析失敗，Java 檔一律改用檔案寫入工具。
+
+---
+
+## 2026-11-27 — M3 人群：標籤、規則樹、快照、動態判斷、版本化
+
+**指令**：「重跑完整建置，通過就 commit 並進入 M3，之後用中文幫我解釋事情」；工作中追加「之後只要完成定義的驗證完成，就一路完成到底」。
+
+**AI 的處理**
+
+- 上一次完整建置被系統因記憶體不足中止；先暫停本機 docker-compose（測試用 Testcontainers，不需要它）騰出記憶體再重跑，通過後 commit M2。
+- audience：標籤（內建 seed＋自訂＋值寫入）、規則樹編譯與判斷（domain 純 Java）、人群 CRUD 與不可變版本、非同步快照、動態判斷與快取、人數預估、CSV 匯入、用戶標籤查詢、行為日聚合（含參與事件）、全量同步、人群引用 API、eligibility 人群判斷、快照清除排程。
+- campaign：Feign 人群引用 adapter（取代佔位實作）、草稿刪除時釋放引用。
+- mock：用戶清單（全量同步用）與行為事件 API。
+
+**決策**
+
+- **規則判斷只有一份**（ADR-0007）：動態判斷、快照、人數預估都走 `RuleEvaluator`，測試直接比對三者結果一致。
+- **缺值不成立**：屬性沒有值時，`NE`、`NOT_IN` 也不成立（與 SQL 的 NULL 語意一致，避免「沒填城市的人都算不是台北人」）；寫進 PRD v1.3。
+- **活動提交時人群不可用**：audience 明確拒絕（停用、沒有快照）回 `10004` 並指出 `eligibility.audienceId`，營運可以修正；audience 連不上才回 `10010`（可重試）。業務拒絕不計入熔斷失敗。
+- **快照併發**：條件更新認領＋單一快照的 Redisson 鎖；過期重置後舊 worker 的 `complete` 會因狀態不符而失敗，不會覆蓋新結果。
+- **`user_sync_job.cursor` 改名 `cursor_id`**：`CURSOR` 是 MySQL 保留字；ERD 已同步。
+
+**過程中的問題與修正**
+
+- **M2 的潛在 bug**：campaign 呼叫 audience 的 Feign 逾時（200／300ms）以服務名稱為設定 key，但 OpenFeign 4 以 `contextId` 查設定，所以從未生效，實際上只靠熔斷器的 1 秒 TimeLimiter。先寫「audience 700ms 才回應必須 fail-closed」的測試確認失敗，再改設定 key，單獨以 `fix:` commit。測試 stub（JDK HttpServer）預設單執行緒，慢回應會拖住下一個請求，改用 thread pool。
+- **規則快取讀不回來**：快取 JSON 裡的 epoch 毫秒是 `Long`，被平台的 Jackson 模組寫成字串，讀取時轉型失敗並默默改查 DB（結果正確但快取無效）。從測試 log 的 `ClassCastException` 發現，改存 ISO 字串，並加上「loader 不得被呼叫」的回歸測試。
+- Java 17 沒有 pattern matching `switch`，規則判斷改用 `instanceof`。
+- 測試把 long 的人數預估當數字讀，但平台約定 long 輸出為字串；修正測試讀法。
+

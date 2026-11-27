@@ -51,10 +51,10 @@
 
 | Key | 型別 | 值 | TTL | 說明 |
 |---|---|---|---|---|
-| `mkt:audience:rule:{audienceId}:{versionNo}` | STRING | 規則樹 JSON | 1 小時 | 版本不可變，可以放心快取 |
+| `mkt:audience:rule:{audienceId}:{versionNo}` | STRING | 版本 JSON（`ruleTree` 為內嵌字串；數值以字串保存，與平台 Long 序列化一致） | 1 小時 | 版本不可變，可以放心快取；讀取失敗時改查 DB |
 | `mkt:audience:match:{audienceId}:{ref}:{userId}` | STRING | `1`／`0` | 60 秒 | 動態判斷結果快取（PRD 6.9.6）；`ref` = `v{versionNo}` 或 `s{snapshotId}` |
 | `mkt:audience:user-basic:{userId}` | HASH | `memberLevel`、`registerAt`、`totalOrderCount` | 60 秒 | eligibility 用的用戶基本資料快取；屬性事件更新時刪除 |
-| `mkt:audience:lock:{jobName}` | Redisson Lock | — | watchdog | `snapshot-scan-job`、`user-sync-job` |
+| `mkt:audience:lock:{jobName}` | Redisson Lock | — | watchdog | `snapshot-scan-job`（重置過期快照）、`user-sync-job`、`snapshot-cleanup-job` |
 | `mkt:audience:lock:snapshot:{snapshotId}` | Redisson Lock | — | watchdog | 單一快照計算 |
 
 > 靜態快照成員判斷直接查 `uk_snapshot_user`（主鍵等級的點查），不另外把整個快照載入 Redis，避免 200 萬人的大 key；結果仍透過 `match` key 快取。

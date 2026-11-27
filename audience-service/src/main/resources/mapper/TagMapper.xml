@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.audience.infrastructure.persistence.TagMapper">
+
+    <sql id="columns">
+        id, code, name, description, category, data_type, enum_values, ordered, source, builtin, status, created_at,
+        updated_at, version
+    </sql>
+
+    <select id="findAll" resultType="com.example.marketing.audience.infrastructure.persistence.TagDefinitionPO">
+        SELECT <include refid="columns"/> FROM tag_definition ORDER BY category, id
+    </select>
+
+    <select id="findByCode" resultType="com.example.marketing.audience.infrastructure.persistence.TagDefinitionPO">
+        SELECT <include refid="columns"/> FROM tag_definition WHERE code = #{code}
+    </select>
+
+    <insert id="insert">
+        INSERT INTO tag_definition (<include refid="columns"/>)
+        VALUES (#{id}, #{code}, #{name}, #{description}, #{category}, #{dataType}, #{enumValues}, #{ordered},
+                #{source}, #{builtin}, #{status}, #{createdAt}, #{updatedAt}, 0)
+    </insert>
+
+    <update id="update">
+        UPDATE tag_definition
+        SET name = #{name}, description = #{description}, enum_values = #{enumValues}, status = #{status},
+            updated_at = #{updatedAt}, version = version + 1
+        WHERE id = #{id} AND version = #{version}
+    </update>
+
+    <insert id="upsertValues">
+        INSERT INTO user_tag_value (id, user_id, tag_code, value_string, value_number, value_bool, value_date,
+                                    created_at, updated_at, version)
+        VALUES
+        <foreach collection="values" item="v" separator=",">
+            (#{v.id}, #{v.userId}, #{v.tagCode}, #{v.valueString}, #{v.valueNumber}, #{v.valueBool}, #{v.valueDate},
+             #{v.createdAt}, #{v.updatedAt}, 0)
+        </foreach>
+        ON DUPLICATE KEY UPDATE
+            value_string = VALUES(value_string), value_number = VALUES(value_number),
+            value_bool = VALUES(value_bool), value_date = VALUES(value_date), updated_at = VALUES(updated_at),
+            version = version + 1
+    </insert>
+
+    <delete id="deleteValues">
+        DELETE FROM user_tag_value
+        WHERE tag_code = #{tagCode} AND user_id IN
+        <foreach collection="userIds" item="u" open="(" separator="," close=")">#{u}</foreach>
+    </delete>
+
+    <select id="findValues" resultType="com.example.marketing.audience.infrastructure.persistence.UserTagValuePO">
+        SELECT user_id, tag_code, value_string, value_number, value_bool, value_date
+        FROM user_tag_value
+        WHERE user_id IN
+        <foreach collection="userIds" item="u" open="(" separator="," close=")">#{u}</foreach>
+          AND tag_code IN
+        <foreach collection="tagCodes" item="t" open="(" separator="," close=")">#{t}</foreach>
+    </select>
+
+    <select id="findValuesOfUser" resultType="com.example.marketing.audience.infrastructure.persistence.UserTagValuePO">
+        SELECT user_id, tag_code, value_string, value_number, value_bool, value_date, created_at, updated_at
+        FROM user_tag_value WHERE user_id = #{userId} ORDER BY tag_code
+    </select>
+</mapper>

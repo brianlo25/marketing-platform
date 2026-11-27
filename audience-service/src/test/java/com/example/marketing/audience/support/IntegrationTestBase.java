@@ -14,11 +14,13 @@ import org.testcontainers.lifecycle.Startables;
 
 /**
  * Base class for integration tests: MySQL ({@code mkt_audience}), Redis and RocketMQ containers shared by all tests of the
- * module (singleton containers, started once per JVM).
+ * module (singleton containers, started once per JVM). Scheduled jobs are off; tests run them directly. The member
+ * system (mock-service) is {@link MockUserStub}.
  */
 // Metrics export and tracing are off in tests by default; the skeleton tests verify both.
 @AutoConfigureObservability
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "mkt.audience.jobs.enabled=false")
 public abstract class IntegrationTestBase {
 
     @ServiceConnection
@@ -32,10 +34,13 @@ public abstract class IntegrationTestBase {
     static {
         Startables.deepStart(MYSQL, REDIS, ROCKETMQ).join();
         ROCKETMQ.createTopic(MqTopics.USER_EVENT, "NORMAL");
+        // TRANSACTION in production (ADR-0002); the consumer side does not depend on the type
+        ROCKETMQ.createTopic(MqTopics.CAMPAIGN_PARTICIPATED, "NORMAL");
     }
 
     @DynamicPropertySource
     static void rocketMq(DynamicPropertyRegistry registry) {
         registry.add("rocketmq.name-server", ROCKETMQ::getNameServer);
+        registry.add("spring.cloud.discovery.client.simple.instances.mock-service[0].uri", MockUserStub::url);
     }
 }

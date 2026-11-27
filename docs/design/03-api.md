@@ -139,6 +139,7 @@
 
 - 草稿階段只做格式驗證（Jakarta Validation）：必填只有 `name`、`playType`，其他欄位可以先不填；PRD 6.1 的業務驗證（必填齊全、時間、獎品數量與機率、券規格、預算）在 `submit` 執行，一次回傳全部違規項目（`10004`，`data` 為 `[{field, message}]`）。
 - `PUT` 需帶 `version`；版本不符回傳 `90006`。
+- 有人群門檻時，`submit` 先呼叫 audience 鎖定引用（交易外，timeout 1s／2s＋熔斷）：audience 拒絕（人群不存在 `20010`、已停用 `20011`、STATIC 沒有完成的快照 `20021`）→ `10004`，違規欄位 `eligibility.audienceId`，訊息帶 audience 的錯誤碼；audience 無法連線或逾時 → `10010`（503，可重試）。活動結束、下線或草稿刪除時釋放引用（盡力而為）。
 - 狀態變更 API（submit、withdraw、approve、reject、offline、preheat）回傳 `{id, status, preheatStatus, version}`。核准後立即預熱，預熱失敗不影響核准結果（`preheatStatus = FAILED`，排程重試）。
 - 列表項目為摘要：`{id, name, playType, status, startAt, endAt, preheatStatus, prizeCount, createdBy, createdAt, updatedAt, version}`。
 - 詳情中的 Long 欄位（ID、`remainingRealtime`）與其他 API 一樣以字串輸出。
@@ -261,7 +262,17 @@
 | GET | `/api/v1/admin/snapshots/{snapshotId}/members` | OPERATOR | 成員，游標分頁 | AUD-007 |
 | POST | `/api/v1/admin/audiences/{id}/match` | OPERATOR | 除錯用：`{userIds[≤100], versionNo?, snapshotId?}` | AUD-008 |
 
-**人數預估**：在 10 萬人規模（本機）以全量計算；用戶數超過 20 萬時改以 `MOD(user_id, k)` 抽樣約 2 萬人推估，`sampled = true`。
+**人數預估**：在 10 萬人規模（本機）以全量計算；用戶數超過 20 萬時改以 `MOD(user_id, k)` 抽樣約 2 萬人推估，`sampled = true`。`estimatedCount` 是 long，依共通約定以字串輸出。
+
+**其他說明**
+
+- 建立人群、匯入、建立快照支援選填的 `Idempotency-Key`（0.5）。
+- 詳情回傳 `{audience, ruleTree, latestSnapshot, activeReferences}`；`ruleTree` 省略沒有值的欄位。修改只帶 `name`／`description` 時不產生新版本。
+- 快照回傳 `{id, audienceId, versionNo, purpose, status, totalCount, scannedUsers, errorMessage, startedAt, finishedAt, expireAt, createdBy, createdAt}`；建立後為 `PENDING`，排程每 5 秒取出計算。只有 STATIC、`RULE` 來源且啟用中的人群可手動建立快照（`20014`／`20011`）。
+- 匯入：CSV 一行一個 userId，可有 `userId` 標題列，空行略過、重複只算一次；不合法的行回 `20030`，`data` 為前 20 個 `[{field: "line N", message}]`；超過 10 萬行回 `20031`；檔案上限 4 MB。匯入的人群沒有規則，修改規則回 `20014`。
+- 標籤：`PUT /tags/{code}` 是可編輯欄位的整體替換（`name` 必填）；ENUM 選項只能在尾端新增（舊選項順序不變，否則 `90000`）。`PUT /tags/{code}/values` 的 body 為陣列 `[{userId, value}]`，`value = null` 代表刪除該用戶的值；型別不符回 `20005`，`data` 為 `[{field: "values[i].value", message}]`；只有 `CUSTOM` 標籤可寫入（`20004`）。
+- `GET /users/{userId}/tags`：`{userId, profileUpdatedAt, tags: {code: value}, behaviorDays: 30, behavior: [{eventType, count, amount}]}`，日期為 `yyyy-MM-dd`，沒有值的標籤不列出。
+- 全量同步：回傳 `{id, status, cursor, syncedCount, errorMessage, startedAt, finishedAt}`；排程每 5 秒執行，每頁 500 人，失敗的頁重試 3 次後任務 `FAILED`。
 
 ### 2.3 規則樹格式
 
@@ -288,9 +299,11 @@
 | `value` / `values` | `IN`、`NOT_IN` 用 `values`；`BETWEEN` 用 `values: [from, to]`（含端點）；`IS_TRUE`、`IS_FALSE` 不需要值；其他用 `value` |
 | `windowDays` | 1–90；「近 N 天」＝今天（Asia/Taipei）往前共 N 個業務日，含今天 |
 | `aggregation` | `COUNT`、`SUM`（只有 `ORDER_PAID` 可用 `SUM`，加總金額） |
-| 限制 | 深度 ≤ 5、葉節點 ≤ 30；標籤必須存在且為 ACTIVE；運算子必須符合型別（PRD 6.9.2） |
+| 限制 | 深度 ≤ 5（含葉節點）、葉節點 ≤ 30；標籤必須存在且為 ACTIVE（已儲存的版本在標籤停用後仍照常判斷）；運算子必須符合型別（PRD 6.9.2）；`IN`／`NOT_IN` 最多 100 個值 |
+| `WITHIN_LAST_DAYS` | `value` 為 1–36,500 的整數；「近 N 天」同樣含今天 |
+| 缺值 | 屬性沒有值時條件不成立（含 `NE`、`NOT_IN`）；沒有行為資料的日子視為 0（PRD 6.9.6 規則 4） |
 
-驗證失敗回傳 `20003`，`data` 為節點路徑與原因：`[{"path":"children[1].children[0]","message":"operator GT not allowed for STRING"}]`。
+驗證失敗回傳 `20003`，`data` 為節點路徑與原因（一次回傳全部）：`[{"path":"children[1].children[0]","message":"operator GT not allowed for STRING"}]`；根節點的路徑為 `$`。
 
 ### 2.4 對內（Feign）
 
@@ -314,7 +327,11 @@
 { "eligible": false, "failedRule": "NEW_CUSTOMER" }   // MEMBER_LEVEL | NEW_CUSTOMER | AUDIENCE | USER_NOT_FOUND
 ```
 
-判斷順序：用戶是否存在 → 會員等級 → 新客 → 人群（PRD 6.2 第 5 步）。M2 起提供前三項（資料來自 `MKT_USER_EVENT` 同步的 `user_profile`，以 Redis 快取 60 秒）；帶 `audience` 的請求在 M3 前回傳 503（90007），campaign 端依 fail-closed 拒絕參與（11014）。
+判斷順序：用戶是否存在 → 會員等級 → 新客 → 人群（PRD 6.2 第 5 步）。前三項使用 `user_profile`（Redis 快取 60 秒，屬性事件或付款訂單到達時清除）；人群依活動鎖定的版本（DYNAMIC，即時判斷）或快照（STATIC，查 `uk_snapshot_user`），結果快取 60 秒。人群不存在等錯誤回傳對應的 2xxxx，campaign 端一律 fail-closed（11014）。
+
+**match**：`versionNo` 與 `snapshotId` 擇一；都不帶時 DYNAMIC 用目前版本、STATIC 用最新快照。`userIds` 1–100 人（`20031`）。
+
+**快照**：`POST /internal/v1/snapshots` 只接受 DYNAMIC 人群（`20014`），`versionNo` 省略時用目前版本；停用的人群仍可建立（既有引用繼續可用）。成員 API 的 `items` 為 userId 字串陣列，`nextCursor` 為最後一個 userId；快照不是 `COMPLETED` 時回 `20021`。
 
 ---
 

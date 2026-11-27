@@ -5,6 +5,8 @@ import com.example.marketing.audience.domain.profile.UserProfile;
 import com.example.marketing.audience.domain.profile.UserProfileRepository;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.stereotype.Repository;
 
@@ -23,9 +25,7 @@ public class MyBatisUserProfileRepository implements UserProfileRepository {
     @Override
     public Optional<UserProfile> findById(long userId) {
         UserProfilePO po = mapper.findById(userId);
-        return po == null ? Optional.empty() : Optional.of(new UserProfile(po.getUserId(), po.getMemberLevel(),
-                po.getGender(), po.getBirthDate(), po.getCity(), po.getRegisterAt(), po.getTotalOrderCount(),
-                po.getSourceUpdatedAt()));
+        return po == null ? Optional.empty() : Optional.of(toDomain(po));
     }
 
     @Override
@@ -48,5 +48,34 @@ public class MyBatisUserProfileRepository implements UserProfileRepository {
     public boolean applyChanges(long userId, MemberLevel memberLevel, String gender, LocalDate birthDate,
                                 String city, Instant sourceUpdatedAt, Instant now) {
         return mapper.applyChanges(userId, memberLevel, gender, birthDate, city, sourceUpdatedAt, now) == 1;
+    }
+
+    @Override
+    public boolean recordPaidOrder(long userId, Instant paidAt, Instant now) {
+        return mapper.recordPaidOrder(userId, paidAt, now) == 1;
+    }
+
+    @Override
+    public List<UserProfile> findByIds(Collection<Long> userIds) {
+        if (userIds.isEmpty()) {
+            return List.of();
+        }
+        return mapper.findByIds(userIds).stream().map(MyBatisUserProfileRepository::toDomain).toList();
+    }
+
+    @Override
+    public List<UserProfile> findPage(long afterUserId, int limit, Integer sampleModulo) {
+        return mapper.findPage(afterUserId, limit, sampleModulo).stream()
+                .map(MyBatisUserProfileRepository::toDomain).toList();
+    }
+
+    @Override
+    public int count() {
+        return mapper.count();
+    }
+
+    private static UserProfile toDomain(UserProfilePO po) {
+        return new UserProfile(po.getUserId(), po.getMemberLevel(), po.getGender(), po.getBirthDate(), po.getCity(),
+                po.getRegisterAt(), po.getTotalOrderCount(), po.getSourceUpdatedAt());
     }
 }

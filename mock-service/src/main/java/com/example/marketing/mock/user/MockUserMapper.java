@@ -18,4 +18,9 @@ public interface MockUserMapper {
     MockUser findById(@Param("id") long id);
 
     int update(MockUser user);
+
+    /**
+     * Users with id greater than {@code afterId}, ascending.
+     */
+    List<MockUser> findPage(@Param("afterId") long afterId, @Param("limit") int limit);
 }

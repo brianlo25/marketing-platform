@@ -43,6 +43,9 @@ spring:
           audienceInternalClient:
             connect-timeout: 200
             read-timeout: 300
+          audienceReferenceClient:
+            connect-timeout: 1000
+            read-timeout: 2000
 
 resilience4j:
   circuitbreaker:
@@ -54,10 +57,19 @@ resilience4j:
         failure-rate-threshold: 50
         wait-duration-in-open-state: 30s
         permitted-number-of-calls-in-half-open-state: 5
+      audience-reference:
+        sliding-window-type: TIME_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 30s
+        permitted-number-of-calls-in-half-open-state: 5
   timelimiter:
     instances:
       audience-eligibility:
         timeout-duration: 1s
+      audience-reference:
+        timeout-duration: 3s
 
 rocketmq:
   name-server: ${MKT_ROCKETMQ_NAMESRV:localhost:9876}

@@ -2,13 +2,11 @@ package com.example.marketing.campaign;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.example.marketing.campaign.domain.model.AudienceLock;
-import com.example.marketing.campaign.domain.model.AudienceType;
 import com.example.marketing.campaign.infrastructure.redis.RedisKeys;
 import com.example.marketing.campaign.support.AdminApi;
 import com.example.marketing.campaign.support.AdminApi.Response;
 import com.example.marketing.campaign.support.IntegrationTestBase;
-import com.example.marketing.campaign.support.StubAudienceReferencePort;
+import com.example.marketing.campaign.support.AudienceStub;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -44,8 +42,6 @@ class CampaignAdminApiIT extends IntegrationTestBase {
     private StringRedisTemplate redis;
     @Autowired
     private JdbcTemplate jdbc;
-    @Autowired
-    private StubAudienceReferencePort audience;
 
     private AdminApi api;
 
@@ -56,7 +52,7 @@ class CampaignAdminApiIT extends IntegrationTestBase {
 
     @AfterEach
     void tearDown() {
-        audience.reset();
+        AudienceStub.referencesUnavailable();
     }
 
     private static String uniqueName(String prefix) {
@@ -251,17 +247,25 @@ class CampaignAdminApiIT extends IntegrationTestBase {
     }
 
     @Test
-    void audienceThresholdNeedsTheAudienceService() {
+    void audienceThresholdLocksTheAudienceOnSubmitAndReleasesIt() {
         Map<String, Object> request = new LinkedHashMap<>(validDraft(uniqueName("audience")));
         request.put("eligibility", Map.of("newCustomerOnly", false, "audienceId", "1855000000000000001"));
         String id = create(request);
 
+        AudienceStub.referencesUnavailable();
         Response unavailable = action(id, "submit", "op-1", "OPERATOR", null);
         assertThat(unavailable.status()).isEqualTo(503);
         assertThat(unavailable.code()).isEqualTo(10010);
         assertThat(api.get(BASE + "/" + id, "op-1", "OPERATOR").<String>read("$.data.status")).isEqualTo("DRAFT");
 
-        audience.willLock(new AudienceLock(AudienceType.STATIC, null, 1856000000000000009L));
+        AudienceStub.rejectsLock(409, 20011, "Audience is disabled");
+        Response disabled = action(id, "submit", "op-1", "OPERATOR", null);
+        assertThat(disabled.status()).isEqualTo(400);
+        assertThat(disabled.code()).isEqualTo(10004);
+        assertThat(disabled.<String>read("$.data[0].field")).isEqualTo("eligibility.audienceId");
+        assertThat(disabled.<String>read("$.data[0].message")).contains("20011");
+
+        AudienceStub.locksStaticSnapshot(1856000000000000009L);
         assertThat(action(id, "submit", "op-1", "OPERATOR", null).status()).isEqualTo(200);
         Response detail = api.get(BASE + "/" + id, "op-1", "OPERATOR");
         assertThat(detail.<String>read("$.data.eligibility.audienceType")).isEqualTo("STATIC");
@@ -269,7 +273,25 @@ class CampaignAdminApiIT extends IntegrationTestBase {
 
         assertThat(action(id, "approve", "approver-1", "APPROVER", null).status()).isEqualTo(200);
         assertThat(action(id, "offline", "approver-1", "APPROVER", Map.of("reason", "done")).status()).isEqualTo(200);
-        assertThat(audience.released()).contains(Long.parseLong(id));
+        assertThat(AudienceStub.released()).contains("CAMPAIGN/" + id);
+    }
+
+    @Test
+    void dynamicAudienceLocksTheCurrentVersion() {
+        Map<String, Object> request = new LinkedHashMap<>(validDraft(uniqueName("dynamic")));
+        request.put("eligibility", Map.of("newCustomerOnly", false, "audienceId", "1855000000000000002"));
+        String id = create(request);
+
+        AudienceStub.locksDynamicVersion(3);
+        assertThat(action(id, "submit", "op-1", "OPERATOR", null).status()).isEqualTo(200);
+        Response detail = api.get(BASE + "/" + id, "op-1", "OPERATOR");
+        assertThat(detail.<String>read("$.data.eligibility.audienceType")).isEqualTo("DYNAMIC");
+        assertThat(detail.<Integer>read("$.data.eligibility.audienceVersion")).isEqualTo(3);
+
+        // sent back and deleted: the reference must not keep blocking the audience
+        assertThat(action(id, "reject", "approver-1", "APPROVER", Map.of("reason", "no")).status()).isEqualTo(200);
+        assertThat(api.call(HttpMethod.DELETE, BASE + "/" + id, "op-1", "OPERATOR", null).status()).isEqualTo(200);
+        assertThat(AudienceStub.released()).contains("CAMPAIGN/" + id);
     }
 
     @Test

@@ -37,4 +37,31 @@
             source_updated_at = #{sourceUpdatedAt}
         WHERE user_id = #{userId} AND source_updated_at &lt; #{sourceUpdatedAt}
     </update>
+
+    <update id="recordPaidOrder">
+        UPDATE user_profile
+        SET total_order_count = total_order_count + 1,
+            first_paid_at = IF(first_paid_at IS NULL OR first_paid_at &gt; #{paidAt}, #{paidAt}, first_paid_at),
+            last_paid_at = IF(last_paid_at IS NULL OR last_paid_at &lt; #{paidAt}, #{paidAt}, last_paid_at),
+            updated_at = #{now}, version = version + 1
+        WHERE user_id = #{userId}
+    </update>
+
+    <select id="findByIds" resultType="com.example.marketing.audience.infrastructure.persistence.UserProfilePO">
+        SELECT user_id, member_level, gender, birth_date, city, register_at, total_order_count, source_updated_at
+        FROM user_profile WHERE user_id IN
+        <foreach collection="userIds" item="u" open="(" separator="," close=")">#{u}</foreach>
+    </select>
+
+    <select id="findPage" resultType="com.example.marketing.audience.infrastructure.persistence.UserProfilePO">
+        SELECT user_id, member_level, gender, birth_date, city, register_at, total_order_count, source_updated_at
+        FROM user_profile
+        WHERE user_id &gt; #{afterUserId}
+        <if test="sampleModulo != null">AND MOD(user_id, #{sampleModulo}) = 0</if>
+        ORDER BY user_id LIMIT #{limit}
+    </select>
+
+    <select id="count" resultType="int">
+        SELECT COUNT(*) FROM user_profile
+    </select>
 </mapper>

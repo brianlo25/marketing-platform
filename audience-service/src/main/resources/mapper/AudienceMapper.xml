@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.audience.infrastructure.persistence.AudienceMapper">
+
+    <sql id="columns">
+        id, name, description, type, origin, status, current_version, latest_snapshot_id, created_by, deleted,
+        created_at, updated_at, version
+    </sql>
+
+    <sql id="filters">
+        WHERE deleted = 0
+        <if test="type != null">AND type = #{type}</if>
+        <if test="status != null">AND status = #{status}</if>
+        <if test="keyword != null">AND name LIKE #{keyword} ESCAPE '!'</if>
+    </sql>
+
+    <select id="findById" resultType="com.example.marketing.audience.infrastructure.persistence.AudiencePO">
+        SELECT <include refid="columns"/> FROM audience WHERE id = #{id} AND deleted = 0
+    </select>
+
+    <insert id="insert">
+        INSERT INTO audience (<include refid="columns"/>)
+        VALUES (#{id}, #{name}, #{description}, #{type}, #{origin}, #{status}, #{currentVersion},
+                #{latestSnapshotId}, #{createdBy}, #{deleted}, #{createdAt}, #{updatedAt}, 0)
+    </insert>
+
+    <update id="update">
+        UPDATE audience
+        SET name = #{a.name}, description = #{a.description}, status = #{a.status},
+            current_version = #{a.currentVersion}, latest_snapshot_id = #{a.latestSnapshotId},
+            deleted = #{a.deleted}, updated_at = #{a.updatedAt}, version = version + 1
+        WHERE id = #{a.id} AND version = #{expectedVersion}
+    </update>
+
+    <select id="search" resultType="com.example.marketing.audience.infrastructure.persistence.AudiencePO">
+        SELECT <include refid="columns"/> FROM audience
+        <include refid="filters"/>
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="count" resultType="int">
+        SELECT COUNT(*) FROM audience <include refid="filters"/>
+    </select>
+
+    <insert id="insertVersion">
+        INSERT INTO audience_version (id, audience_id, version_no, rule_tree, leaf_count, depth, created_by,
+                                      created_at)
+        VALUES (#{id}, #{audienceId}, #{versionNo}, #{ruleTree}, #{leafCount}, #{depth}, #{createdBy}, #{createdAt})
+    </insert>
+
+    <select id="findVersion" resultType="com.example.marketing.audience.infrastructure.persistence.AudienceVersionPO">
+        SELECT id, audience_id, version_no, rule_tree, leaf_count, depth, created_by, created_at
+        FROM audience_version WHERE audience_id = #{audienceId} AND version_no = #{versionNo}
+    </select>
+
+    <select id="listVersions" resultType="com.example.marketing.audience.infrastructure.persistence.AudienceVersionPO">
+        SELECT id, audience_id, version_no, rule_tree, leaf_count, depth, created_by, created_at
+        FROM audience_version WHERE audience_id = #{audienceId} ORDER BY version_no DESC
+    </select>
+</mapper>

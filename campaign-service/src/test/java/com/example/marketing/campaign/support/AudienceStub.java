@@ -1,17 +1,21 @@
 package com.example.marketing.campaign.support;
 
+import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Minimal HTTP stand-in for audience-service's {@code /internal/v1/eligibility/check} (implemented in
- * audience-service), so integration tests exercise the real Feign client, timeouts and circuit breaker.
+ * Minimal HTTP stand-in for audience-service's internal API ({@code /internal/v1/eligibility/check} and
+ * {@code /internal/v1/audiences/{id}/references}), so integration tests exercise the real Feign clients,
+ * timeouts and circuit breakers. The real endpoints are tested in audience-service.
  */
 public final class AudienceStub {
 
@@ -19,7 +23,10 @@ public final class AudienceStub {
     private static volatile int status = 200;
     private static volatile String body = eligible();
     private static volatile long delayMillis;
+    private static volatile int lockStatus = 503;
+    private static volatile String lockBody = "{\"code\":90007,\"message\":\"down\"}";
     private static final AtomicInteger CALLS = new AtomicInteger();
+    private static final List<String> RELEASED = new CopyOnWriteArrayList<>();
 
     static {
         try {
@@ -31,11 +38,17 @@ public final class AudienceStub {
             CALLS.incrementAndGet();
             exchange.getRequestBody().readAllBytes();
             pause(delayMillis);
-            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().add("Content-Type", "application/json");
-            exchange.sendResponseHeaders(status, bytes.length);
-            try (OutputStream out = exchange.getResponseBody()) {
-                out.write(bytes);
+            write(exchange, status, body);
+        });
+        SERVER.createContext("/internal/v1/audiences", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            String path = exchange.getRequestURI().getPath();
+            if ("DELETE".equals(exchange.getRequestMethod())) {
+                // /internal/v1/audiences/{audienceId}/references/{refType}/{refId}
+                RELEASED.add(path.substring(path.indexOf("/references/") + "/references/".length()));
+                write(exchange, 200, "{\"code\":0,\"message\":\"OK\"}");
+            } else {
+                write(exchange, lockStatus, lockBody);
             }
         });
         // concurrent handlers: a deliberately slow answer must not delay the next request
@@ -74,10 +87,52 @@ public final class AudienceStub {
         return CALLS.get();
     }
 
+    /** Reference locks fail as if audience-service were down (the default). */
+    public static void referencesUnavailable() {
+        lockStatus = 503;
+        lockBody = "{\"code\":90007,\"message\":\"down\"}";
+    }
+
+    /** Reference locks succeed with a STATIC snapshot. */
+    public static void locksStaticSnapshot(long snapshotId) {
+        lockStatus = 200;
+        lockBody = "{\"code\":0,\"message\":\"OK\",\"data\":{\"audienceType\":\"STATIC\",\"versionNo\":null,"
+                + "\"snapshotId\":\"" + snapshotId + "\"}}";
+    }
+
+    /** Reference locks succeed with a DYNAMIC version. */
+    public static void locksDynamicVersion(int versionNo) {
+        lockStatus = 200;
+        lockBody = "{\"code\":0,\"message\":\"OK\",\"data\":{\"audienceType\":\"DYNAMIC\",\"versionNo\":" + versionNo
+                + ",\"snapshotId\":null}}";
+    }
+
+    /** audience-service refuses the lock with a business error (e.g. 20011 audience disabled). */
+    public static void rejectsLock(int httpStatus, int code, String message) {
+        lockStatus = httpStatus;
+        lockBody = "{\"code\":" + code + ",\"message\":\"" + message + "\"}";
+    }
+
+    /**
+     * @return released references as {@code {refType}/{refId}}
+     */
+    public static List<String> released() {
+        return RELEASED;
+    }
+
     private static void respond(int newStatus, String newBody) {
         status = newStatus;
         body = newBody;
         delayMillis = 0;
+    }
+
+    private static void write(HttpExchange exchange, int httpStatus, String json) throws IOException {
+        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().add("Content-Type", "application/json");
+        exchange.sendResponseHeaders(httpStatus, bytes.length);
+        try (OutputStream out = exchange.getResponseBody()) {
+            out.write(bytes);
+        }
     }
 
     private static void pause(long millis) {

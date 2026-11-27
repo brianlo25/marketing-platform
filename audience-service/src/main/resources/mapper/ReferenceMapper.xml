@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.audience.infrastructure.persistence.ReferenceMapper">
+
+    <!-- Re-locking the same referencing object is an upsert on uk_ref (docs/design/02-erd.md 2.9) -->
+    <insert id="upsert">
+        INSERT INTO audience_reference (id, audience_id, ref_type, ref_id, version_no, snapshot_id, active,
+                                        created_at, updated_at, version)
+        VALUES (#{id}, #{audienceId}, #{refType}, #{refId}, #{versionNo}, #{snapshotId}, 1, #{createdAt},
+                #{updatedAt}, 0)
+        ON DUPLICATE KEY UPDATE
+            audience_id = VALUES(audience_id), version_no = VALUES(version_no), snapshot_id = VALUES(snapshot_id),
+            active = 1, updated_at = VALUES(updated_at), version = version + 1
+    </insert>
+
+    <update id="release">
+        UPDATE audience_reference SET active = 0, updated_at = #{now}, version = version + 1
+        WHERE ref_type = #{refType} AND ref_id = #{refId} AND audience_id = #{audienceId} AND active = 1
+    </update>
+
+    <select id="countActive" resultType="int">
+        SELECT COUNT(*) FROM audience_reference WHERE audience_id = #{audienceId} AND active = 1
+    </select>
+
+    <select id="listByAudience" resultType="com.example.marketing.audience.infrastructure.persistence.ReferencePO">
+        SELECT id, audience_id, ref_type, ref_id, version_no, snapshot_id, active, created_at, updated_at
+        FROM audience_reference WHERE audience_id = #{audienceId} ORDER BY active DESC, updated_at DESC
+    </select>
+
+    <select id="countActiveBySnapshot" resultType="int">
+        SELECT COUNT(*) FROM audience_reference WHERE snapshot_id = #{snapshotId} AND active = 1
+    </select>
+</mapper>

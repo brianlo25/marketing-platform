@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.audience.infrastructure.persistence.BehaviorMapper">
+
+    <!-- Atomic per row: concurrent events of one user and day are all counted -->
+    <insert id="increment">
+        INSERT INTO user_behavior_daily (id, user_id, event_type, biz_date, event_count, amount_sum, created_at,
+                                         updated_at, version)
+        VALUES (#{id}, #{userId}, #{eventType}, #{bizDate}, 1, #{amount}, #{now}, #{now}, 0)
+        ON DUPLICATE KEY UPDATE
+            event_count = event_count + 1,
+            amount_sum = amount_sum + VALUES(amount_sum),
+            updated_at = VALUES(updated_at),
+            version = version + 1
+    </insert>
+
+    <select id="load" resultType="com.example.marketing.audience.infrastructure.persistence.BehaviorDailyPO">
+        SELECT user_id, event_type, biz_date, event_count, amount_sum
+        FROM user_behavior_daily
+        WHERE user_id IN
+        <foreach collection="userIds" item="u" open="(" separator="," close=")">#{u}</foreach>
+          AND event_type IN
+        <foreach collection="eventTypes" item="t" open="(" separator="," close=")">#{t}</foreach>
+          AND biz_date &gt;= #{from}
+    </select>
+</mapper>

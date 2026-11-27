@@ -116,4 +116,53 @@ class MockUserIT extends IntegrationTestBase {
         assertThat(changed.path("memberLevel").asText()).isEqualTo("PLATINUM");
         assertThat(changed.path("city").isNull()).isTrue();
     }
+
+    @Test
+    void userListPagesInIdOrderWithoutContactDetails() throws IOException {
+        post("/mock/v1/users/generate", Map.of("count", 30, "seed", 11));
+        JsonNode first = objectMapper.readTree(rest.getForObject("/internal/v1/users?size=10", String.class));
+        JsonNode items = first.path("data").path("items");
+        assertThat(items).hasSize(10);
+        long previous = 0;
+        for (JsonNode item : items) {
+            long id = Long.parseLong(item.path("userId").asText());
+            assertThat(id).isGreaterThan(previous);
+            previous = id;
+            assertThat(item.has("phone") || item.has("email")).isFalse();
+            assertThat(item.path("updatedAt").asText()).isNotBlank();
+        }
+        String cursor = first.path("data").path("nextCursor").asText();
+        assertThat(cursor).isEqualTo(Long.toString(previous));
+        JsonNode second = objectMapper.readTree(rest.getForObject("/internal/v1/users?size=10&cursor=" + cursor,
+                String.class));
+        assertThat(Long.parseLong(second.path("data").path("items").get(0).path("userId").asText()))
+                .isGreaterThan(previous);
+    }
+
+    @Test
+    void behaviourEventsCanBeBackdated() throws IOException {
+        String userId = Long.toString(9_000_000_000L + System.nanoTime() % 1_000_000);
+        Instant threeDaysAgo = Instant.now().minus(Duration.ofDays(3));
+        JsonNode single = post("/mock/v1/events", Map.of("userId", userId, "type", "CART_ADD",
+                "attributes", Map.of("skuId", "SKU-1", "quantity", 2), "occurredAt", threeDaysAgo.toString()));
+        assertThat(single.path("data").path("sent").asInt()).isEqualTo(1);
+        JsonNode cart = awaitEvent("CART_ADD", userId);
+        assertThat(cart.path("skuId").asText()).isEqualTo("SKU-1");
+        assertThat(cart.path("quantity").asInt()).isEqualTo(2);
+        MessageExt message = RECEIVED.stream().filter(m -> "CART_ADD".equals(m.getTags()))
+                .filter(m -> userId.equals(payload(m).path("userId").asText())).findFirst().orElseThrow();
+        Instant occurredAt = OffsetDateTime.parse(objectMapper.readTree(message.getBody()).path("occurredAt").asText())
+                .toInstant();
+        assertThat(Duration.between(occurredAt, threeDaysAgo).abs()).isLessThan(Duration.ofSeconds(1));
+
+        JsonNode batch = post("/mock/v1/events/batch", Map.of("events", List.of(
+                Map.of("userId", userId, "type", "LOGIN"),
+                Map.of("userId", userId, "type", "PAGE_VIEW", "attributes", Map.of("page", "home")))));
+        assertThat(batch.path("data").path("sent").asInt()).isEqualTo(2);
+        awaitEvent("LOGIN", userId);
+        assertThat(awaitEvent("PAGE_VIEW", userId).path("page").asText()).isEqualTo("home");
+
+        JsonNode invalid = post("/mock/v1/events", Map.of("userId", userId, "type", "ORDER_PAID"));
+        assertThat(invalid.path("code").asInt()).as("orders have their own API (M5)").isEqualTo(90000);
+    }
 }
