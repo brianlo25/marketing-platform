@@ -20,23 +20,27 @@
 
 ---
 
-## 2. 工作流程與關卡（Gate）
+## 2. 工作流程
 
-每個關卡完成後**必須停下來，等使用者確認後才能進入下一步**。
+**全程自主執行，不需要等待使用者確認。** 每個階段完成並通過自我檢查後，直接進入下一階段，一路做到 M8 結束。
 
-| 階段 | 產出 | 關卡 |
+| 階段 | 產出 | 進入下一步前的自我檢查 |
 |---|---|---|
-| Phase 1-1 | `docs/PRD.md` | 使用者審閱 PRD |
-| Phase 1-2 | `docs/design/`（架構、ERD、API、MQ、Redis Key 設計） | 使用者審閱設計 |
-| Phase 2 | 依 Milestone（見第 9 節）逐一實作 | 每個 Milestone 完成後直接進行下一個直到結束 |
+| Phase 1-1 | `docs/PRD.md` | 對照第 4 節，確認章節齊全、每項功能有優先級與驗收條件 |
+| Phase 1-2 | `docs/design/`（架構、ERD、API、MQ、Redis Key、ES Index 設計） | 確認 PRD 的每個 P0 功能都有對應的設計 |
+| Phase 2 | 依 Milestone（見第 9 節）逐一實作 | 符合第 10 節的完成定義 |
 
 ### 通用守則
-- **PRD 是需求的唯一依據**。實作時發現 PRD 不足或矛盾，先提出、更新 PRD，不要自行擴充範圍。
-- 需求不明確時**先問**，不要猜。
+- **PRD 是需求的唯一依據**。實作時發現 PRD 不足或矛盾，直接修正 PRD 並在 `docs/progress.md` 註記變更原因，不要自行擴充範圍。
+- 需求不明確時**不要停下來詢問**：選擇最合理的做法繼續進行，並把假設記錄在 PRD 的「風險與待決問題」或對應的 ADR，方便事後檢視。
 - 重要技術決策寫成 ADR：`docs/adr/NNNN-標題.md`（背景／選項／決定／後果）。
-- 每次工作結束前更新 `docs/progress.md`：已完成、進行中、下一步、已知問題。
-- 每次和 AI 協作的重點（關鍵指令、決策、修正）簡要記錄在 `docs/ai-log.md`，方便日後回顧。
-- 不得引入第 3 節以外的重量級依賴；確有需要時先寫 ADR 並詢問。
+- 每完成一個階段或 Milestone 就更新 `docs/progress.md`：已完成、進行中、下一步、已知問題，並建立一個 commit。這樣中斷後可以從進度檔接續。
+- 每次和 AI 協作的重點（關鍵決策、做過的假設、修正過的錯誤）簡要記錄在 `docs/ai-log.md`，方便日後回顧。
+- 不得引入第 3 節以外的重量級依賴；確有需要時先寫 ADR 說明理由再引入。
+- 遇到無法自行排除的阻礙（例如本機環境缺少 Docker、外部映像檔無法下載），記錄在 `docs/progress.md` 的「已知問題」，跳過受影響的部分繼續其他工作，最後在總結中列出。
+
+### 結束時
+全部 Milestone 完成後，輸出一份總結：完成項目、與 PRD 的差異、所有假設與待決問題、已知問題，以及如何啟動與執行 demo。
 
 ---
 
@@ -51,6 +55,7 @@
 | 資料庫 | MySQL 8 | Schema 版本控管使用 Flyway |
 | 快取／分散式鎖 | Redis 7 | 客戶端：Spring Data Redis + Redisson（分散式鎖） |
 | 訊息佇列 | RocketMQ 5.x | rocketmq-spring-boot-starter |
+| 搜尋／分析 | Elasticsearch 8.x | Spring Data Elasticsearch（底層 Elasticsearch Java API Client）；用途見 6.7 |
 | 部署 | Kubernetes | Kustomize（base + overlays） |
 | 建置 | Maven 多模組 | |
 | 其他 | Lombok、MapStruct、springdoc-openapi、Micrometer（Prometheus）、Micrometer Tracing | |
@@ -114,7 +119,7 @@ marketing-platform/
 ├── reach-service/              # 觸達：任務、模板、頻控、通道發送、回執       :8083
 ├── mock-service/               # 模擬：用戶資料、行為事件、外部通道商         :8089
 ├── deploy/
-│   ├── docker-compose.yml      # 本機 MySQL / Redis / RocketMQ
+│   ├── docker-compose.yml      # 本機 MySQL / Redis / RocketMQ / Elasticsearch（可加 Kibana）
 │   └── k8s/                    # Kustomize base + overlays (local / prod)
 ├── scripts/                    # 壓測腳本、示範資料、demo 腳本
 └── docs/
@@ -184,6 +189,25 @@ com.example.marketing.<service>
 - 不使用外鍵；索引設計寫在 ERD 文件中
 - Flyway migration：`V<版本>__<描述>.sql`；**已合入的 migration 不得修改**，只能新增
 
+### 6.7 Elasticsearch
+**定位：查詢與分析用的讀取模型，MySQL 才是資料的權威來源（source of truth）。** ES 資料遺失時必須能從 MySQL 完整重建。
+
+使用場景：
+| 服務 | Index | 用途 |
+|---|---|---|
+| audience-service | `mkt_user_profile` | 用戶屬性＋標籤＋行為彙總；把人群規則樹轉成 ES bool query 來圈人、估算人群數量 |
+| reach-service | `mkt_reach_record` | 觸達明細（送達／開啟／點擊）查詢與成效彙總（aggregation） |
+| campaign-service | `mkt_participation`（P1，依 PRD 決定） | 營運後台的參與記錄多條件查詢 |
+
+規範：
+- **同步方式**：MySQL 寫入成功後，透過 RocketMQ 事件由 consumer 寫入 ES；使用業務 ID 作為文件 `_id` 做 upsert，確保重複消費也冪等。禁止在 DB 交易內同步寫 ES
+- **Index 管理**：實體 index 帶版本（`mkt_user_profile_v1`），程式只透過 alias（`mkt_user_profile`）讀寫；mapping 變更時建新版 index → reindex → 切換 alias
+- **Mapping**：明確定義 mapping，設 `"dynamic": "strict"`；精確比對的欄位用 `keyword`，需要全文搜尋才用 `text`；mapping 檔放在 `resources/es/`，啟動時檢查並建立
+- **重建**：每個 index 都要提供全量重建任務（從 MySQL 批次讀取 → bulk 寫入），並有管理 API 可觸發
+- **查詢**：禁止深分頁（`from + size` 不超過 10,000），大量匯出或圈人快照使用 `search_after` 加 PIT（Point in Time）；規則樹轉 query 的邏輯放在 infrastructure 層，domain 層只定義規則模型
+- **寫入**：批次寫入使用 bulk，控制每批大小；設定合理的 `refresh_interval`，不要每次寫入都強制 refresh
+- **一致性**：接受最終一致；若業務需要強一致（例如發送前的最終資格檢查），回 MySQL 或 Redis 確認，不能只依賴 ES 結果
+
 ---
 
 ## 7. 程式碼規範
@@ -206,10 +230,7 @@ com.example.marketing.<service>
 ## 8. 常用指令
 
 ```bash
-# 第一次：建立本機密碼檔（git-ignored），把 change-me 換成實際密碼；預設 port 被佔用時改 MKT_DB_PORT / MKT_REDIS_PORT
-cp deploy/.env.example deploy/.env
-
-# 啟動本機依賴（MySQL / Redis / RocketMQ，含 topic 初始化）
+# 啟動本機依賴（MySQL / Redis / RocketMQ / Elasticsearch）
 docker compose -f deploy/docker-compose.yml up -d
 
 # 全專案建置與測試
@@ -228,24 +249,22 @@ mvn -pl campaign-service -am package -DskipTests
 kubectl apply -k deploy/k8s/overlays/local
 ```
 
-> 本機沒有全域 `mvn` 時，以專案內的 `./mvnw` 取代（參數相同）。整合測試（`*IT`，由 failsafe 執行）需要 Docker。
->
 > 新增或變更指令時，同步更新本節。
 
 ---
 
 ## 9. Phase 2 實作里程碑
 
-依序進行；每個 Milestone 都必須符合第 10 節的完成定義才能進入下一個。
+依序進行；每個 Milestone 都必須符合第 10 節的完成定義才能進入下一個，完成後直接開始下一個，不需等待確認。
 
 | # | 內容 |
 |---|---|
 | M0 | 專案骨架：多模組 parent pom、common、docker-compose、Flyway、Actuator health、統一回應與例外 |
 | M1 | 活動 CRUD、狀態機、審核流程、活動預熱 |
 | M2 | 參與：優惠券領取＋抽獎、Redis Lua 扣庫存、冪等、防刷、非同步落庫、對帳、發獎 |
-| M3 | 人群：標籤、規則樹、靜態快照、動態判斷、條件版本化 |
-| M4 | 觸達基礎：模板、定時批量任務、分片派發、mock 通道、回執 |
-| M5 | 進階觸達：事件觸發（行為事件來自 mock-service）、頻控、勿擾時段、去重、轉換追蹤 |
+| M3 | 人群：標籤、規則樹、`mkt_user_profile` index 與 MySQL→ES 同步、規則樹轉 ES query、人群數量估算、靜態快照（search_after）、動態判斷、條件版本化、index 重建任務 |
+| M4 | 觸達基礎：模板、定時批量任務、分片派發、mock 通道、回執、`mkt_reach_record` index |
+| M5 | 進階觸達：事件觸發（行為事件來自 mock-service）、頻控、勿擾時段、去重、轉換追蹤、成效彙總查詢（ES aggregation） |
 | M6 | Gateway：路由、JWT 鑑權（管理端與用戶端分開）、限流 |
 | M7 | 可觀測性（Prometheus 指標、traceId）、K8s manifests（Deployment、Service、ConfigMap、Secret、HPA、readiness／liveness probe）、壓測腳本 |
 | M8 | README、完整 demo 腳本（從建立活動 → 圈人 → 觸達 → 用戶參與 → 查看成效） |
@@ -258,7 +277,8 @@ kubectl apply -k deploy/k8s/overlays/local
 
 - [ ] `mvn clean verify` 全部通過
 - [ ] 領域規則有單元測試：庫存、限額、狀態機、規則樹判斷、頻控
-- [ ] 主要流程有整合測試（Testcontainers：MySQL、Redis、RocketMQ）
+- [ ] 主要流程有整合測試（Testcontainers：MySQL、Redis、RocketMQ、Elasticsearch）
+- [ ] 有用到 ES 的功能：已測試 mapping、規則樹轉 query 的正確性，以及重複消費的冪等
 - [ ] 併發相關功能有併發測試（例如超賣測試）
 - [ ] OpenAPI 文件與 `docs/design/` 同步更新
 - [ ] `docs/progress.md` 已更新
@@ -268,10 +288,11 @@ kubectl apply -k deploy/k8s/overlays/local
 
 ## 11. 禁止事項
 
-- 未經使用者確認就跳過 Gate 進入下一階段
+- 未通過該階段的自我檢查或完成定義，就進入下一階段
 - 替換第 3 節的技術棧
 - 修改已合入的 Flyway migration
-- 跨服務直接存取資料庫
+- 跨服務直接存取資料庫或他服務的 ES index
+- 把 ES 當作資料的權威來源
 - 在 DB 交易內呼叫遠端服務
 - 寫死密碼、token、連線字串
 - 為了讓測試通過而刪除或弱化測試
