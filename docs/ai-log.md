@@ -224,3 +224,19 @@
 - 加購測試原本在等待中的檢查尚未結束時送出第二次加購，依設計不會再排檢查，測試永遠等不到；調整測試的事件順序，不改變規則。
 - mock 的訂單 mapper 原本用註解寫 SQL，改回 XML（CLAUDE.md 規範）。
 
+---
+
+## 2026-11-28 — M6 Gateway
+
+**決策**
+
+- JWT 只用 `spring-security-oauth2-jose` 的 Nimbus decoder，不用 resource server starter（不需要 Spring Security 的 filter chain）；ADR-0006 已補充。
+- 驗證與身分 header 放在 `WebFilter`（路由比對之前），所以 `/internal/**` 與沒有 token 的請求不會進到路由；限流分成驗證前（IP）與驗證後（用戶／管理者）兩個 filter。
+- 限流不用 Spring Cloud Gateway 內建的 `RedisRateLimiter`：它的 key 格式無法符合 `mkt:` 前綴規範，且一條路由只能有一個維度；改為每秒固定視窗的 Lua 計數，設計文件已更新。
+- 限流數字除了 PRD 的「每 IP 20／秒」外都是假設，記錄在 PRD Q17。
+- 本機的 `deploy/.env`（git 忽略）自動產生隨機的 JWT 金鑰；程式與 yml 都沒有預設值，缺少時無法啟動。
+
+**過程中的問題與修正**
+
+- 自訂的限流 bean 取名 `redisRateLimiter`，與 Spring Cloud Gateway 自動設定的 bean 同名，啟動失敗；改名為 `marketingRateLimiter`。
+

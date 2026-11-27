@@ -5,3 +5,8 @@ spring:
     import:
       - optional:file:./deploy/.env[.properties]
       - optional:file:../deploy/.env[.properties]
+
+mkt:
+  gateway:
+    # demo scripts drive mock-service through the gateway (PRD PLT-003: local only)
+    mock-routes: true

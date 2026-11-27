@@ -972,6 +972,7 @@ DRAFT ──activate──► ACTIVE ◄──resume／pause──► PAUSED
 | Q14 | 管理端是否只需開發用 token，不需要帳號系統？ | 是 | PLT-006 |
 | Q15 | 本機與測試的 ES 是否啟用安全機制（帳密、TLS）？【v1.4 假設】 | 本機與 Testcontainers 關閉；K8s prod overlay 啟用，帳密由 Secret 注入 | PLT-009、PLT-013 |
 | Q16 | campaign 的參與記錄索引（CMP-312）是否本期實作？【v1.4 假設】 | 延後；MySQL 索引已滿足目前查詢 | CMP-312 |
+| Q17 | Gateway 依路由、IP、用戶的限流數字？【M6 假設】 | 參與 API 每 IP 20／秒（CMP-402）；用戶端每 IP 200／秒、每用戶 20／秒；管理端每管理者 50／秒；皆可由設定調整 | PLT-005 |
 
 ---
 

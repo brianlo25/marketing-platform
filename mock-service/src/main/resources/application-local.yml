@@ -1,6 +1,18 @@
-# Local development profile. mock-service has no external dependencies in M0.
+# Local development profile.
 spring:
   config:
     import:
       - optional:file:./deploy/.env[.properties]
       - optional:file:../deploy/.env[.properties]
+
+mkt:
+  mock:
+    # development tokens for the gateway (PRD PLT-006): local only, same keys as the gateway (deploy/.env)
+    tokens:
+      enabled: true
+      admin:
+        issuer: mkt-admin
+        secret: ${MKT_JWT_ADMIN_SECRET}
+      app:
+        issuer: mkt-app
+        secret: ${MKT_JWT_APP_SECRET}

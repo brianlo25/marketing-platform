@@ -7,6 +7,30 @@ spring:
     name: marketing-gateway
   lifecycle:
     timeout-per-shutdown-phase: 30s
+  autoconfigure:
+    # JWT verification only (ADR-0006): no in-memory user store
+    exclude: org.springframework.boot.autoconfigure.security.reactive.ReactiveUserDetailsServiceAutoConfiguration
+  reactor:
+    # trace ids in the MDC across reactive operators
+    context-propagation: auto
+  cloud:
+    discovery:
+      client:
+        simple:
+          # outside Kubernetes; Spring Cloud Kubernetes discovery replaces this in the cluster (M7)
+          instances:
+            campaign-service:
+              - uri: ${MKT_CAMPAIGN_URL:http://localhost:8081}
+            audience-service:
+              - uri: ${MKT_AUDIENCE_URL:http://localhost:8082}
+            reach-service:
+              - uri: ${MKT_REACH_URL:http://localhost:8083}
+            mock-service:
+              - uri: ${MKT_MOCK_URL:http://localhost:8089}
+    gateway:
+      httpclient:
+        connect-timeout: 1000
+        response-timeout: 30s
   data:
     redis:
       host: ${MKT_REDIS_HOST:localhost}
@@ -18,6 +42,37 @@ mkt:
   id:
     # The gateway does not create entities, so it needs no Snowflake worker id.
     enabled: false
+  gateway:
+    jwt:
+      # HS256 keys from the environment (K8s Secret), at least 32 bytes each; no defaults on purpose
+      admin:
+        issuer: mkt-admin
+        secret: ${MKT_JWT_ADMIN_SECRET}
+      app:
+        issuer: mkt-app
+        secret: ${MKT_JWT_APP_SECRET}
+    mock-routes: false
+    # behind the K8s ingress the first X-Forwarded-For entry is the client
+    trust-forwarded-for: ${MKT_GATEWAY_TRUST_FORWARDED_FOR:false}
+    # PRD PLT-005, CMP-402; fixed one-second windows per key value (assumed values: PRD Q17)
+    rate-limits:
+      - name: participation-ip
+        paths: [ /api/v1/app/campaigns/*/participations ]
+        methods: [ POST ]
+        key: IP
+        permits-per-second: 20
+      - name: app-ip
+        paths: [ /api/v1/app/** ]
+        key: IP
+        permits-per-second: 200
+      - name: app-user
+        paths: [ /api/v1/app/** ]
+        key: USER
+        permits-per-second: 20
+      - name: admin
+        paths: [ /api/v1/admin/** ]
+        key: ADMIN
+        permits-per-second: 50
 
 management:
   endpoints:

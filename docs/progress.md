@@ -16,9 +16,21 @@
 | M3 人群 | ✅ 已補 `mkt_user_profile`、同步、規則樹轉 ES query、ES 預估與快照、重建 |
 | M4 觸達基礎＋`mkt_reach_record` | ✅ 完成 |
 | M5 進階觸達＋成效彙總（ES aggregation） | ✅ 完成 |
-| M6–M8 | 未開始 |
+| M6 Gateway（路由、JWT、限流、開發 token） | ✅ 完成 |
+| M7–M8 | 未開始 |
 
 ## 已完成
+
+### M6 Gateway（2026-11-28）
+
+- **路由**（PLT-003）：Java DSL 路由表，服務以 `lb://` 名稱定址（本機 simple discovery，K8s 在 M7 改用 Spring Cloud Kubernetes）；`/api/v1/admin/{dlq|audit-logs|es}/{service}/**` 改寫後轉到對應服務；`/mock/**` 只在 `mkt.gateway.mock-routes=true`（local profile）時存在；`/internal/**` 一律 404（`90003`）。
+- **JWT 鑑權**（PLT-004、ADR-0006）：admin（`mkt-admin`）與 app（`mkt-app`）各自的 HS256 金鑰；驗證簽章、`iss`、`exp`，admin 需要合法 `role`、app 的 `sub` 必須是用戶 ID；用錯類型的 token 被拒（401、`90001`，帶 traceId）。驗證後移除客戶端自帶的 `X-Admin-*`、`X-User-Id`、`X-Client-Ip` 與 `Authorization`，再注入 token 中的身分；`X-Device-Id` 以 token 的 `did` 為準，沒有時保留客戶端的值；`X-Client-Ip` 取 ingress 的 `X-Forwarded-For` 第一段（可設定是否信任）。
+- **限流**（PLT-005、CMP-402）：Redis 每秒固定視窗（`mkt:gateway:rate:…`，TTL 2 秒），IP 規則在驗證 token 前、用戶／管理者規則在驗證後；預設參與 API 每 IP 20／秒、用戶端每 IP 200／秒與每用戶 20／秒、管理端每管理者 50／秒（PRD Q17）；超過回 429（`90005`、`Retry-After: 1`）；Redis 不可用時放行並計數。
+- **開發用 token**（PLT-006）：mock-service `POST /mock/v1/tokens/admin`、`/app`（TTL 預設 60 分鐘、最長 1 天），只有 `mkt.mock.tokens.enabled=true`（local profile）時存在；金鑰由 `deploy/.env` 提供（`.env.example` 已加入欄位）。
+- **測試**：`mvn clean verify` 通過，共 319 個測試、0 失敗（common 55＋16、gateway 2＋7、campaign 88＋38、audience 33＋31、reach 13＋22、mock 2＋12），約 12 分鐘。
+  - Gateway 整合測試（Redis＋每個下游服務一個 echo server）：沒有／無效／過期／錯誤 issuer／缺 role／用錯類型的 token 都是 401 並帶 traceId；偽造的身分 header 被移除、身分只來自 token；路由表、服務別名改寫、`/internal/**` 404、未知路徑 404、mock 路由；同一 IP 60 個併發參與請求被限流、其他 IP 不受影響、同一用戶跨 IP 被限流、429 格式；固定時鐘下 30 次請求恰好放行 20 次且 key 有 TTL。
+  - 單元：client IP 解析（信任與否、格式不符時退回連線位址、IPv6）；mock token API 只在開啟時存在。
+  - mock：admin／app token 的 claim、issuer、TTL，彼此金鑰不通用，角色與 TTL 驗證。
 
 ### M5 進階觸達（2026-11-28）
 
@@ -165,13 +177,12 @@
 
 ## 進行中
 
-- M6 Gateway：路由、JWT 鑑權、限流。
+- M7 可觀測性、K8s manifests、壓測腳本。
 
 ## 下一步
 
-1. **M6**：Gateway 路由（含 `/api/v1/admin/es/{service}/**`、DLQ）、JWT 鑑權（管理端與用戶端分開，ADR-0006）、限流；mock 發放開發用 token。
-2. **M7**：Prometheus 指標與 traceId、K8s manifests（含 ES）、壓測腳本（10 萬人站內信）。
-3. **M8**：README 與完整 demo 腳本。
+1. **M7**：Prometheus 指標與 traceId、K8s manifests（含 ES）、壓測腳本（10 萬人站內信）。
+2. **M8**：README 與完整 demo 腳本。
 
 ## 已知問題
 
@@ -186,7 +197,6 @@
 - `RocketMqContainer` 讓 broker 宣告 Docker 主機位址；遠端 Docker（非本機）時 `mqadmin` 從容器內連回該位址可能失敗，CI 若使用遠端 Docker 需調整。
 - Spring Cloud Kubernetes 尚未加入：本機以 `spring.cloud.discovery.client.simple.instances` 指定位址（campaign → audience：`MKT_AUDIENCE_URL`；audience → mock：`MKT_MOCK_URL`），K8s 服務發現在 M7。
 - mock-service 採用簡化的套件結構（模擬元件，不套用四層架構）。
-- **ES 管理 API 的 Gateway 路由**：`/api/v1/admin/es/{service}/**` 與 DLQ 一樣在 M6 加入 Gateway 路由；目前直接呼叫各服務的 `/api/v1/admin/es/**`。
 - **CMP-312 參與記錄索引**：P1，延後（PRD Q16）。
 - **mock 通道的 QPS 計數在記憶體**：mock-service 為單一副本，所以以每秒固定視窗計數；`records` 只支援 `messageId` 篩選（通道請求不含 userId）。
 - **批量觸達 10 萬人量測**：整合測試以 1 萬人站內信驗證（約 10 秒，推估 10 萬人約 100 秒，PRD 本機目標 5 分鐘）；10 萬人的實測放在 M7 壓測腳本。

@@ -27,3 +27,9 @@ PRD PLT-004 要求 Gateway 以 JWT 驗證管理端與用戶端（不同金鑰與
 
 - 新增依賴：`spring-boot-starter-oauth2-resource-server`（gateway）、`spring-security-oauth2-jose`（mock-service），版本跟隨 Spring Boot 3.2.x BOM，無需額外版本管理。
 - 金鑰透過環境變數（K8s Secret）注入，長度 ≥ 256 bits。
+
+## 實作補充（M6，2026-11-28）
+
+- Gateway 改為只引入 `spring-security-oauth2-jose`（`NimbusReactiveJwtDecoder` 所在的模組），不引入 `spring-boot-starter-oauth2-resource-server`：resource server starter 會連帶啟用 Spring Security 的 WebFlux filter chain，而本專案只需要驗證 token。驗證邏輯一樣是 Nimbus，與原決定的差異只在少了不會用到的 filter chain；另外排除 `ReactiveUserDetailsServiceAutoConfiguration`，避免建立預設帳號。
+- 驗證內容：HS256 簽章、`iss`、`exp`／`nbf`；admin token 需要 `sub` 與合法的 `role`，app token 的 `sub` 必須是正整數的用戶 ID。admin 與 app 使用不同金鑰，用錯類型的 token 會因簽章不符被拒（401、`90001`）。
+- mock-service 的 token API 以 `mkt.mock.tokens.enabled` 控制，只有 local profile 設為 `true`；金鑰與 Gateway 相同（`MKT_JWT_ADMIN_SECRET`、`MKT_JWT_APP_SECRET`）。

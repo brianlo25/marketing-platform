@@ -91,10 +91,9 @@ ARGV    = channel, globalCap, channelCap, countsTowardGlobal(1/0), ttlSeconds
 
 | Key | 型別 | TTL | 說明 |
 |---|---|---|---|
-| `request_rate_limiter.{mkt:gateway:rate:<routeId>:<ip\|user>:<value>}.tokens` | STRING | 由 Spring Cloud Gateway 腳本設定 | `RedisRateLimiter` token bucket |
-| `request_rate_limiter.{mkt:gateway:rate:<routeId>:<ip\|user>:<value>}.timestamp` | STRING | 同上 | 同上 |
+| `mkt:gateway:rate:{rule}:{ip\|user\|admin}:{value}:{epochSecond}` | STRING | 2 秒 | Gateway 限流（每秒固定視窗，Lua `INCR`＋第一次設 `EXPIRE`）；規則見 `mkt.gateway.rate-limits` |
 
-> **例外說明**：Spring Cloud Gateway 的 `RedisRateLimiter` 固定使用 `request_rate_limiter.{id}.tokens` 格式，無法改前綴。我們讓 `KeyResolver` 回傳 `mkt:gateway:rate:…`，使大括號內的部分仍符合規範；TTL 由框架的 Lua 腳本設定。
+> **實作說明（M6）**：原設計使用 Spring Cloud Gateway 的 `RedisRateLimiter`，其 key 固定為 `request_rate_limiter.{id}.tokens`，無法完全符合前綴規範，且每條路由只能有一個 key 維度。改為自訂的固定視窗計數：key 完全符合 `mkt:<service>:…`、TTL 2 秒，同一路由可同時有 IP 與用戶兩種限制（IP 在驗證 token 之前檢查，用戶／管理者在驗證之後）。Redis 不可用時放行並計入 `mkt_gateway_rate_limit_errors_total`（各服務仍有自己的限流）。
 
 ## 5. 共通（marketing-common）
 

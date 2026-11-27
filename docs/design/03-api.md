@@ -24,10 +24,21 @@
 | `/api/v1/admin/campaigns/**`、`/api/v1/admin/blacklist/**`、`/api/v1/admin/reconcile-reports/**`、`/api/v1/admin/coupons/**`、`/api/v1/admin/campaign-settings/**` | campaign-service |
 | `/api/v1/app/campaigns/**`、`/api/v1/app/participations/**`、`/api/v1/app/coupons/**` | campaign-service |
 | `/api/v1/admin/tags/**`、`/api/v1/admin/audiences/**`、`/api/v1/admin/snapshots/**`、`/api/v1/admin/users/**` | audience-service |
-| `/api/v1/admin/templates/**`、`/api/v1/admin/reach-tasks/**`、`/api/v1/admin/reach-settings/**`、`/api/v1/admin/frequency/**` | reach-service |
+| `/api/v1/admin/templates/**`、`/api/v1/admin/reach-tasks/**`、`/api/v1/admin/reach-records/**`、`/api/v1/admin/reach-settings/**`、`/api/v1/admin/frequency/**` | reach-service |
 | `/api/v1/app/inbox/**`、`/api/v1/app/reach/**` | reach-service |
-| `/api/v1/admin/dlq/{service}/**`、`/api/v1/admin/audit-logs/{service}/**` | 依 `{service}` 轉到對應服務，並改寫為 `/api/v1/admin/dlq/**`、`/api/v1/admin/audit-logs/**` |
+| `/api/v1/admin/dlq/{service}/**`、`/api/v1/admin/audit-logs/{service}/**`、`/api/v1/admin/es/{service}/**` | 依 `{service}`（`campaign`／`audience`／`reach`）轉到對應服務，並改寫為 `/api/v1/admin/dlq/**`、`/api/v1/admin/audit-logs/**`、`/api/v1/admin/es/**` |
 | `/mock/**`（local） | mock-service |
+
+**Gateway 的拒絕回應**（統一 `ApiResponse` 格式並帶 `traceId`）：沒有或無效的 token、用錯類型的 token → 401（`90001`）；`/internal/**` → 404（`90003`）；超過限流 → 429（`90005`，`Retry-After: 1`）。角色不足由服務回傳 403（`90002`）。
+
+**Gateway 限流**（`mkt.gateway.rate-limits`，每秒固定視窗）
+
+| 規則 | 路徑 | 維度 | 上限 | 依據 |
+|---|---|---|---|---|
+| `participation-ip` | `POST /api/v1/app/campaigns/*/participations` | IP | 20／秒 | CMP-402 |
+| `app-ip` | `/api/v1/app/**` | IP | 200／秒 | PLT-005【假設】 |
+| `app-user` | `/api/v1/app/**` | 用戶 | 20／秒 | PLT-005【假設】 |
+| `admin` | `/api/v1/admin/**` | 管理者 | 50／秒 | PLT-005【假設】 |
 
 ### 0.2 Header
 

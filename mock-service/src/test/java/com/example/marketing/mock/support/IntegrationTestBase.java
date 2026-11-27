@@ -33,5 +33,15 @@ public abstract class IntegrationTestBase {
     @DynamicPropertySource
     static void rocketMq(DynamicPropertyRegistry registry) {
         registry.add("rocketmq.name-server", ROCKETMQ::getNameServer);
+        // development tokens are on (the local profile turns them on; MockTokenConditionTest covers "off")
+        registry.add("mkt.mock.tokens.enabled", () -> "true");
+        registry.add("mkt.mock.tokens.admin.issuer", () -> "mkt-admin");
+        registry.add("mkt.mock.tokens.admin.secret", () -> ADMIN_SECRET);
+        registry.add("mkt.mock.tokens.app.issuer", () -> "mkt-app");
+        registry.add("mkt.mock.tokens.app.secret", () -> APP_SECRET);
     }
+
+    /** Test-only keys (not used anywhere else). */
+    protected static final String ADMIN_SECRET = "test-admin-signing-key-0123456789abcdef";
+    protected static final String APP_SECRET = "test-app-signing-key-0123456789abcdef-x";
 }
