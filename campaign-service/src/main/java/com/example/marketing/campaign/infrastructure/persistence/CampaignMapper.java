@@ -23,6 +23,12 @@ public interface CampaignMapper {
     int updateLifecycle(@Param("c") CampaignPO campaign, @Param("expectedStatus") CampaignStatus expectedStatus,
                         @Param("expectedVersion") int expectedVersion);
 
+    /**
+     * Version bump of a RUNNING campaign, optionally moving its end time.
+     */
+    int touchRunning(@Param("id") long id, @Param("expectedVersion") int expectedVersion,
+                     @Param("endAt") Instant endAt, @Param("updatedAt") Instant updatedAt);
+
     int markDeleted(@Param("id") long id, @Param("expectedVersion") int expectedVersion,
                     @Param("updatedAt") Instant updatedAt);
 

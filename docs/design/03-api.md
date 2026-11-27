@@ -203,6 +203,18 @@
 - 被拒絕：HTTP 409／403／429，`code` 為 11xxx（見 6.2）。
 - 同一 `Idempotency-Key` 重送：回傳第一次的完整結果；第一次還在處理中：HTTP 409、`11013`。
 - `rewardStatus`：券非同步入券包，客戶端可輪詢券包（PRD：P99 ≤ 5 秒）。
+- 沒有 `X-User-Id`：401（90001）；沒有 `Idempotency-Key`：400（11012）；格式不符：400（90008）。
+- 保存給同一 `Idempotency-Key` 重放的結果：WIN、MISS，以及黑名單、門檻不符、互斥、超過限額、已搶完、預算用完；**不保存**（可用同一個 key 重試）：活動未開始／已結束（11001）、限流（11003）、門檻服務不可用（11014）、系統忙碌（11015）。
+
+**活動資訊 `GET /app/campaigns/{id}` response `data`**：`{id, name, description, playType, status, startAt, endAt, prizes: [{prizeId, name, couponType, probabilityBp, available}], remainingTotal, remainingToday}`（只顯示已發布之後的活動；`available` 為 Redis 是否還有庫存）。
+
+**券包 `GET /app/coupons`**：`status` 預設 `AVAILABLE`（只含仍在有效期內的券）；`EXPIRED` 也包含已過期但排程尚未更新的券；回應中的 `status` 一律為依當下時間判斷的狀態。
+
+**管理端補充**
+
+- `POST /campaigns/{id}/reconcile` 回傳對帳報告 `{journalChecked, journalRepaired, journalReverted, prizeDiffs[{prizeId, redisIssued, dbIssued, pending, action}], budgetDiff, userCountFixed, status}`；活動未預熱時 `data = null`；同一活動對帳進行中回傳 409（90009）。
+- `stock-increase`、`extend` 只限 RUNNING；成功回傳 `{id, status, preheatStatus, version}`。
+- `campaign-settings/{key}`：`free_shipping_cost`（> 0，最多兩位小數）、`participation_user_qps`（1–100）；回應 `{key, value, isDefault}`；不認得的 key 或值不合法回傳 13002。
 
 ### 1.4 對內（Feign）
 
@@ -302,7 +314,7 @@
 { "eligible": false, "failedRule": "NEW_CUSTOMER" }   // MEMBER_LEVEL | NEW_CUSTOMER | AUDIENCE | USER_NOT_FOUND
 ```
 
-判斷順序：用戶是否存在 → 會員等級 → 新客 → 人群（PRD 6.2 第 5 步）。
+判斷順序：用戶是否存在 → 會員等級 → 新客 → 人群（PRD 6.2 第 5 步）。M2 起提供前三項（資料來自 `MKT_USER_EVENT` 同步的 `user_profile`，以 Redis 快取 60 秒）；帶 `audience` 的請求在 M3 前回傳 503（90007），campaign 端依 fail-closed 拒絕參與（11014）。
 
 ---
 

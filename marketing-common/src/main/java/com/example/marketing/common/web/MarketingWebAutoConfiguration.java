@@ -3,6 +3,8 @@ package com.example.marketing.common.web;
 import com.example.marketing.common.security.AdminAuthInterceptor;
 import com.example.marketing.common.security.AdminPrincipal;
 import com.example.marketing.common.security.AdminPrincipalArgumentResolver;
+import com.example.marketing.common.security.UserPrincipal;
+import com.example.marketing.common.security.UserPrincipalArgumentResolver;
 import jakarta.validation.ConstraintViolation;
 import java.util.List;
 import org.springdoc.core.utils.SpringDocUtils;
@@ -44,19 +46,20 @@ public class MarketingWebAutoConfiguration {
             @Override
             public void addArgumentResolvers(List<HandlerMethodArgumentResolver> resolvers) {
                 resolvers.add(new AdminPrincipalArgumentResolver());
+                resolvers.add(new UserPrincipalArgumentResolver());
             }
         };
     }
 
     /**
-     * Keeps the injected principal out of the generated OpenAPI parameters.
+     * Keeps the injected principals out of the generated OpenAPI parameters.
      */
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass(name = "org.springdoc.core.utils.SpringDocUtils")
     static class SpringDocSupport {
 
         SpringDocSupport() {
-            SpringDocUtils.getConfig().addRequestWrapperToIgnore(AdminPrincipal.class);
+            SpringDocUtils.getConfig().addRequestWrapperToIgnore(AdminPrincipal.class, UserPrincipal.class);
         }
     }
 }

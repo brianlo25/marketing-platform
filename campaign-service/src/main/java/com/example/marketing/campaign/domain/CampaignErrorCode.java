@@ -49,6 +49,18 @@ public enum CampaignErrorCode implements ErrorCode {
         this.httpStatus = httpStatus;
     }
 
+    /**
+     * @throws IllegalArgumentException for a code that is not a campaign error code
+     */
+    public static CampaignErrorCode fromCode(int code) {
+        for (CampaignErrorCode value : values()) {
+            if (value.code == code) {
+                return value;
+            }
+        }
+        throw new IllegalArgumentException("Unknown campaign error code " + code);
+    }
+
     @Override
     public int code() {
         return code;

@@ -9,19 +9,15 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
-import org.springframework.boot.test.context.SpringBootTest;
+import com.example.marketing.mock.support.IntegrationTestBase;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
 /**
- * M0 skeleton checks for mock-service (no external dependencies yet).
+ * Skeleton checks for mock-service.
  */
-// Metrics export and tracing are off in tests by default; the skeleton tests verify both.
-@AutoConfigureObservability
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-class MockApplicationIT {
+class MockApplicationIT extends IntegrationTestBase {
 
     @Autowired
     private TestRestTemplate rest;

@@ -23,4 +23,10 @@ public interface CampaignPrizeMapper {
     int deleteByCampaignId(@Param("campaignId") long campaignId);
 
     int updateUnitCost(@Param("p") CampaignPrizePO prize);
+
+    int updateIssuedCount(@Param("campaignId") long campaignId, @Param("prizeId") long prizeId,
+                          @Param("count") long count, @Param("now") java.time.Instant now);
+
+    int increaseStock(@Param("campaignId") long campaignId, @Param("prizeId") long prizeId,
+                      @Param("delta") int delta, @Param("now") java.time.Instant now);
 }

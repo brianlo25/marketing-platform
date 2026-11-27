@@ -6,4 +6,9 @@ package com.example.marketing.campaign.domain.port;
 public interface CampaignJobLockKeys {
 
     String lockKey(String jobName);
+
+    /**
+     * Lock of one campaign's reconciliation.
+     */
+    String reconcileLockKey(long campaignId);
 }

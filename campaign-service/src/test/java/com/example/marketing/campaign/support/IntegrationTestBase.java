@@ -16,7 +16,8 @@ import org.testcontainers.lifecycle.Startables;
 /**
  * Base class for integration tests: MySQL ({@code mkt_campaign}), Redis and RocketMQ containers shared by all tests
  * of the module (singleton containers, started once per JVM). Scheduled jobs are off; tests run them directly.
- * The audience port is replaced by {@link StubAudienceReferencePort}.
+ * The audience reference port is replaced by {@link StubAudienceReferencePort}; eligibility goes through the
+ * real Feign client to {@link AudienceStub}.
  */
 // Metrics export and tracing are off in tests by default; the skeleton tests verify both.
 @AutoConfigureObservability
@@ -36,10 +37,13 @@ public abstract class IntegrationTestBase {
     static {
         Startables.deepStart(MYSQL, REDIS, ROCKETMQ).join();
         ROCKETMQ.createTopic(MqTopics.CAMPAIGN_STATUS_CHANGED, "NORMAL");
+        ROCKETMQ.createTopic(MqTopics.CAMPAIGN_PARTICIPATED, "TRANSACTION");
+        ROCKETMQ.createTopic(MqTopics.REWARD_GRANT, "NORMAL");
     }
 
     @DynamicPropertySource
     static void rocketMq(DynamicPropertyRegistry registry) {
         registry.add("rocketmq.name-server", ROCKETMQ::getNameServer);
+        registry.add("spring.cloud.discovery.client.simple.instances.audience-service[0].uri", AudienceStub::url);
     }
 }

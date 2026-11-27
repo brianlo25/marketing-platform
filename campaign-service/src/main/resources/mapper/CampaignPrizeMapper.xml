@@ -39,4 +39,14 @@
         SET unit_cost = #{p.unitCost}, updated_at = #{p.updatedAt}, version = version + 1
         WHERE id = #{p.id}
     </update>
+
+    <update id="updateIssuedCount">
+        UPDATE campaign_prize SET issued_count = #{count}, updated_at = #{now}
+        WHERE id = #{prizeId} AND campaign_id = #{campaignId}
+    </update>
+
+    <update id="increaseStock">
+        UPDATE campaign_prize SET stock_total = stock_total + #{delta}, updated_at = #{now}, version = version + 1
+        WHERE id = #{prizeId} AND campaign_id = #{campaignId}
+    </update>
 </mapper>

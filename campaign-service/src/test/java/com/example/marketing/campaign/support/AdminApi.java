@@ -44,6 +44,49 @@ public class AdminApi {
         return new Response(response.getStatusCode().value(), JsonPath.parse(response.getBody()));
     }
 
+    /**
+     * App call with the gateway user headers.
+     */
+    public Response app(HttpMethod method, String path, long userId, String idempotencyKey, String deviceId) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.set("X-User-Id", Long.toString(userId));
+        headers.set("X-Client-Ip", "203.0.113.10");
+        if (idempotencyKey != null) {
+            headers.set("Idempotency-Key", idempotencyKey);
+        }
+        if (deviceId != null) {
+            headers.set("X-Device-Id", deviceId);
+        }
+        ResponseEntity<String> response = rest.exchange(path, method, new HttpEntity<>(null, headers), String.class);
+        return new Response(response.getStatusCode().value(), JsonPath.parse(response.getBody()));
+    }
+
+    public Response participate(long campaignId, long userId, String idempotencyKey) {
+        return app(HttpMethod.POST, "/api/v1/app/campaigns/" + campaignId + "/participations", userId,
+                idempotencyKey, null);
+    }
+
+    /**
+     * Creates, submits and approves a campaign from {@code request}; returns its id.
+     */
+    public long publish(Map<String, Object> request) {
+        Response created = post("/api/v1/admin/campaigns", "op-1", "OPERATOR", request);
+        if (created.status() != 200) {
+            throw new IllegalStateException("create failed: " + created);
+        }
+        String id = created.read("$.data.id");
+        Response submitted = post("/api/v1/admin/campaigns/" + id + "/submit", "op-1", "OPERATOR", null);
+        if (submitted.status() != 200) {
+            throw new IllegalStateException("submit failed: " + submitted);
+        }
+        Response approved = post("/api/v1/admin/campaigns/" + id + "/approve", "approver-1", "APPROVER", null);
+        if (approved.status() != 200 || !"DONE".equals(approved.read("$.data.preheatStatus"))) {
+            throw new IllegalStateException("approve failed: " + approved);
+        }
+        return Long.parseLong(id);
+    }
+
     public Response get(String path, String adminId, String role) {
         return call(HttpMethod.GET, path, adminId, role, null);
     }

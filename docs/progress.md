@@ -4,7 +4,7 @@
 
 ## 目前階段
 
-**Phase 2 – M1 活動管理**：已完成並 commit；依使用者指示（完成 DoD 即 commit 並繼續），接著進行 M2。
+**Phase 2 – M2 參與與發獎**：已完成並 commit；依使用者指示（完成 DoD 即 commit 並繼續），接著進行 M3。
 
 | 階段 | 狀態 |
 |---|---|
@@ -12,9 +12,32 @@
 | Phase 1-2 設計（`docs/design/`、ADR 0001–0007） | ✅ 已確認 |
 | M0 專案骨架 | ✅ 已確認 |
 | M1 活動 CRUD、狀態機、審核、預熱 | ✅ 完成 |
-| M2–M8 | 未開始 |
+| M2 參與、扣庫存、冪等、防刷、落庫、對帳、發獎 | ✅ 完成 |
+| M3–M8 | 未開始 |
 
 ## 已完成
+
+### M2（2026-11-27）
+
+- **參與流程**（PRD 6.2 順序）：冪等 → 狀態與時間 → 黑名單（USER／IP／DEVICE）→ 用戶級限流（每用戶每活動每秒 2 次，可設定）→ 門檻（Feign 呼叫 audience，timeout＋熔斷，失敗一律拒絕 11014）→ 互斥群組 → 預檢（總限額、領券庫存）→ 抽獎（服務端 SecureRandom）→ RocketMQ 交易訊息，本地交易＝`participate.lua` 原子檢查限額／庫存／預算並扣減、寫流水。
+- **玩法策略**（CMP-101）：`COUPON_CLAIM`、`LOTTERY` 各自負責設定驗證與抽獎；抽中但庫存或預算不足的獎品視為未中獎。
+- **冪等**（CMP-404）：最終結果與確定性的拒絕保存 24 小時並重放；暫時性錯誤釋放 key；DB `uk_user_idem` 兜底。
+- **落庫與發獎**：`GID_CAMPAIGN_PERSIST` 依流水寫入參與記錄，WIN 同交易寫 `MKT_REWARD_GRANT` outbox；`GID_CAMPAIGN_REWARD` 冪等發券（`uk_participation_prize`）；固定區間與「發放後 N 天到第 N 天 23:59:59」兩種有效期；指標 `mkt_reward_grant_seconds`。
+- **交易訊息回查**：流水存在 → COMMIT；超過 10 秒仍沒有 → ROLLBACK。
+- **對帳**（CMP-305）：每 5 分鐘、活動結束時、手動；補寫遺失的參與記錄並發券、衝突時回補 Redis（記為少賣）、比對已發數量與預算（只會調低 Redis）、補回用戶計數、回寫 `issued_count`、產生報告與 `mkt_reconcile_diff_total`。
+- **預熱重建**：Redis 遺失時以「總庫存 − DB 已發」重建並先載入用戶計數，不會超賣。
+- **營運功能**：追加庫存、延後結束時間（只限 RUNNING）、黑名單管理（DB 為準，每分鐘重建 Redis，變更時立即同步）、系統參數 API、參與記錄與用戶券查詢、對帳報告查詢、券到期排程（每小時）。
+- **用戶端 API**：活動資訊（含剩餘次數）、參與、我的參與記錄、我的券包（游標分頁）。
+- **common**：`UserPrincipal`、MQ 消費基底（信封、trace 還原、重試、最後一次或不可重試時寫入 `mq_dead_letter`）、DLQ 管理 API（查詢、詳情、重送、忽略、Outbox `FAILED` 重送）。
+- **mock-service**：`mkt_mock.mock_user`，產生會員（可固定等級、註冊天數）與修改屬性，送出 `USER_REGISTERED`／`USER_PROFILE_UPDATED`（事件不含聯絡資訊；查詢回應遮罩）。
+- **audience-service**：`user_profile` 副本（依事件時間防亂序）、`POST /internal/v1/eligibility/check`（用戶存在、等級、新客；Redis 快取 60 秒，事件到達時清除）。
+- **PRD v1.2**：AUD-002 的事件同步提前到 M2（等級、新客門檻需要用戶屬性）。
+- **測試**：`mvn clean verify` 通過，共 211 個測試、0 失敗（common 52＋11、gateway 2、campaign 86＋36、audience 7＋7、reach 5、mock 5），約 6 分鐘。
+  - **超賣測試**：庫存 100、1,000 個不同用戶併發參與 → 恰好 100 個成功、900 個「已搶完」，Redis 剩餘 0，DB 參與記錄與券各 100 筆。
+  - 參與端到端（交易訊息 → 落庫 → 發券入券包）、冪等重放、限額、抽獎降級與每日限額、限流、黑名單（用戶／裝置）、互斥群組、門檻（真實 Feign 呼叫 stub，含 fail-closed 與 key 釋放）、活動未開始的暫時性錯誤。
+  - 對帳四種情境（補寫遺失記錄並發券、衝突回補、Redis 遺失扣減時調低、多扣時只記少賣）、用戶計數修正、追加庫存與延後結束（含版本衝突與 Redis 撤回）、DLQ（不可重試訊息入 DLQ、查詢、重送、忽略、Outbox 重送）、系統參數驗證。
+  - 單元：抽獎機率與分布、有效期、對帳決策、流水格式、交易回查、消費重試與 DLQ 判斷、門檻規則。
+  - mock 會員事件、audience 事件同步（含亂序保護與快取清除）與門檻判斷。
 
 ### M1（2026-11-27）
 
@@ -46,20 +69,22 @@
 
 ## 進行中
 
-- M2 參與：優惠券領取＋抽獎、Redis Lua 扣庫存、冪等、防刷、非同步落庫、對帳、發獎。
+- M3 人群：標籤、規則樹、靜態快照、動態判斷、條件版本化，以及活動人群門檻（CMP-203）串接。
 
 ## 下一步
 
-1. **M2**：玩法策略、`participate.lua`、交易訊息（ADR-0002）、落庫與發獎消費者、券包、黑名單、用戶級限流、參與冪等、對帳、追加庫存／延後結束、DLQ 消費基底與管理 API、`campaign-settings` API、mock-service 用戶資料；超賣併發測試。
-2. M3 起把人群佔位實作換成 Feign adapter（`/internal/v1/audiences/{id}/references`）。
+1. **M3**：標籤定義（內建標籤 seed）、行為日聚合（`MKT_USER_EVENT`、`MKT_CAMPAIGN_PARTICIPATED`）、規則樹驗證與記憶體判斷（ADR-0007）、人群 CRUD 與版本、快照計算、動態判斷、人群引用 API；campaign 把 `UnavailableAudienceReferenceAdapter` 換成 Feign adapter，eligibility 加上人群判斷；全量同步（`/internal/v1/users`）。
 
 ## 已知問題
 
 - **本機 TLS**：這台機器的 JVM 無法驗證 Maven Central 的憑證（疑似防毒或代理程式攔截），以 `MAVEN_OPTS=-Djavax.net.ssl.trustStoreType=Windows-ROOT` 執行 Maven；本機設定，不寫進 repo。
 - **本機 port 衝突**：原生 `redis-server` 佔用 `127.0.0.1:6379`，本機 `deploy/.env` 把 compose 的 Redis 改到 16379。
 - **本機 Docker 磁碟 I/O 很慢**：compose 的 MySQL 初始化約 4–5 分鐘；測試容器用 tmpfs，不受影響。
-- **有人群門檻的活動暫時無法提交**（回傳 10010），M3 串接 audience-service 後解除。
-- **Outbox `FAILED` 記錄的重送 API**（`/api/v1/admin/dlq/{service}/outbox/{id}/resend`）與 DLQ 管理 API 一起在 M2 實作；目前只能由 DB 將狀態改回 `NEW`。
-- `campaign_setting` 已建表，但管理 API（`/api/v1/admin/campaign-settings/{key}`）在 M2 與用戶級限流一起提供；目前 `free_shipping_cost` 沒有設定時使用預設 60.00。
+- **有人群門檻的活動暫時無法提交**（10010）；audience 的門檻判斷收到人群參數時回 503。M3 解除。
+- **新客的「沒有已付款訂單」**：`total_order_count` 由 `ORDER_PAID` 累加，mock 訂單在 M5 才有，目前新客只看註冊 30 天內。
+- **延後結束時間後 Redis 更新失敗**：DB 已更新但 Redis `meta.endAt` 仍為舊值時，參與會在舊時間停止（只會提早、不會延後）；需由 ADMIN 執行手動預熱（`/preheat`）修正。之後可讓生命週期排程一併同步 `endAt`。
+- **本地交易結果不明的極端情況**：Lua 逾時但其實稍後執行成功時，用戶會看到「系統忙碌」而參與仍落庫（ADR-0002 實作補充）。
+- 活動成效統計（CMP-310）、券到期提醒（CMP-308）、核銷（CMP-309）在 M5。
 - `RocketMqContainer` 讓 broker 宣告 Docker 主機位址；遠端 Docker（非本機）時 `mqadmin` 從容器內連回該位址可能失敗，CI 若使用遠端 Docker 需調整。
-- mock-service 尚無資料庫；Spring Cloud Kubernetes 尚未加入（第一次需要 Feign 時加入）。
+- Spring Cloud Kubernetes 尚未加入：本機以 `spring.cloud.discovery.client.simple.instances` 指定 audience 位址（`MKT_AUDIENCE_URL`），K8s 服務發現在 M7。
+- mock-service 採用簡化的套件結構（模擬元件，不套用四層架構）。

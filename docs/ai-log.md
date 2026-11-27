@@ -100,3 +100,31 @@
 
 - Bash heredoc 遇到部分 Java 內容會整段解析失敗（未寫入任何檔案），改用檔案寫入工具。
 - RocketMQ 沒有官方 Testcontainers 模組：自建單一容器（namesrv＋broker），broker 監聽與主機相同的固定 port 並宣告 `127.0.0.1`，store 放 tmpfs；一次就通過。
+
+---
+
+## 2026-11-27 — M2 參與、扣庫存、冪等、防刷、落庫、對帳、發獎
+
+**指令**：延續「完成定義後 commit 並直接往下推進」。
+
+**AI 的處理**
+
+- common：用戶身分 header（`UserPrincipal`）、MQ 消費基底類別（信封解析、trace 還原、重試、應用層 DLQ）、DLQ 管理 API（查詢、重送、忽略、Outbox `FAILED` 重送）。
+- campaign：玩法策略（領券、抽獎）、`participate.lua`／`revert.lua`／`increase-stock.lua`／`extend.lua`、RocketMQ 交易訊息、落庫與發獎消費者、券包、黑名單、用戶級限流、參與冪等、互斥群組、對帳（排程、活動結束、手動）、追加庫存、延後結束、系統參數 API、券到期排程；門檻判斷透過 Feign＋熔斷呼叫 audience（fail-closed）。
+- mock-service：資料庫、會員產生與修改，送出 `USER_REGISTERED`／`USER_PROFILE_UPDATED`。
+- audience-service：`user_profile` 副本（依事件時間防亂序）、`/internal/v1/eligibility/check`（等級、新客；Redis 快取 60 秒）。
+
+**決策**
+
+- **里程碑調整（PRD v1.2）**：M2 的等級／新客門檻依賴 audience 的用戶屬性，所以把 AUD-002 的事件同步提前到 M2；人群門檻仍在 M3。
+- **交易訊息的內容**：half message 在 Lua 之前送出，無法帶 `seq` 與抽獎降級結果；改為訊息帶「參與請求」，最終結果以 Lua 原子寫入的流水為準（ADR-0002 實作補充、04-mq 同步）。
+- **重建預熱不會超賣**：Redis 遺失時，預熱以「總庫存 − DB 已發」重建，並先載入用戶計數再寫 meta，重建完成前參與一律回 11001。
+- **追加庫存先改 Redis 再改 DB**：DB 失敗時撤回；若撤回也失敗，對帳會把 Redis 調回。反過來做，增加的庫存會卡成「少賣」（對帳不會調高 Redis）。
+- **冪等「處理中」只保留 30 秒**：避免當機後同一個 key 卡住 24 小時。
+- **門檻判斷整合測試**：用 JDK 內建 HttpServer 模擬 audience 端點，讓 Feign、timeout、熔斷與 fail-closed 走真實路徑。
+
+**過程中的問題與修正**
+
+- 抽獎測試同一用戶 1 秒內連發 3 次，被每秒 2 次的用戶級限流擋下（正確行為），測試改為跨秒送出。
+- 對帳「補回用戶計數」在 user-total key 不存在時不會寫入，導致修正失效；改為建立 key 並沿用 meta 的到期時間。
+- Bash heredoc 仍會整段解析失敗，Java 檔一律改用檔案寫入工具。

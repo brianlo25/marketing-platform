@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.mock.user.MockUserMapper">
+
+    <sql id="columns">
+        id, nickname, phone, email, push_token, member_level, gender, birth_date, city, register_at,
+        marketing_consent_sms, marketing_consent_email, created_at, updated_at, version
+    </sql>
+
+    <insert id="insertBatch">
+        INSERT INTO mock_user (<include refid="columns"/>)
+        VALUES
+        <foreach collection="users" item="u" separator=",">
+            (#{u.id}, #{u.nickname}, #{u.phone}, #{u.email}, #{u.pushToken}, #{u.memberLevel}, #{u.gender},
+             #{u.birthDate}, #{u.city}, #{u.registerAt}, #{u.marketingConsentSms}, #{u.marketingConsentEmail},
+             #{u.createdAt}, #{u.updatedAt}, 0)
+        </foreach>
+    </insert>
+
+    <select id="findById" resultType="com.example.marketing.mock.user.MockUser">
+        SELECT <include refid="columns"/> FROM mock_user WHERE id = #{id}
+    </select>
+
+    <update id="update">
+        UPDATE mock_user
+        SET member_level = #{memberLevel}, gender = #{gender}, birth_date = #{birthDate}, city = #{city},
+            updated_at = #{updatedAt}, version = version + 1
+        WHERE id = #{id}
+    </update>
+</mapper>

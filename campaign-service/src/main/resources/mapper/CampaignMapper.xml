@@ -60,6 +60,13 @@
         WHERE id = #{c.id} AND status = #{expectedStatus} AND deleted = 0 AND version = #{expectedVersion}
     </update>
 
+    <update id="touchRunning">
+        UPDATE campaign
+        SET <if test="endAt != null">end_at = #{endAt},</if>
+            updated_at = #{updatedAt}, version = version + 1
+        WHERE id = #{id} AND status = 'RUNNING' AND deleted = 0 AND version = #{expectedVersion}
+    </update>
+
     <update id="markDeleted">
         UPDATE campaign
         SET deleted = 1, updated_at = #{updatedAt}, version = version + 1

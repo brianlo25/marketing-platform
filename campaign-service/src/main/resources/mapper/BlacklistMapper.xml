@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.campaign.infrastructure.persistence.BlacklistMapper">
+
+    <sql id="columns">id, type, value, reason, expire_at, created_by, created_at, updated_at, version</sql>
+
+    <insert id="upsert">
+        INSERT INTO blacklist (<include refid="columns"/>)
+        VALUES (#{id}, #{type}, #{value}, #{reason}, #{expireAt}, #{createdBy}, #{createdAt}, #{updatedAt}, 0)
+        ON DUPLICATE KEY UPDATE reason = VALUES(reason), expire_at = VALUES(expire_at),
+                                updated_at = VALUES(updated_at), version = version + 1
+    </insert>
+
+    <select id="findById" resultType="com.example.marketing.campaign.infrastructure.persistence.BlacklistPO">
+        SELECT <include refid="columns"/> FROM blacklist WHERE id = #{id}
+    </select>
+
+    <select id="findByTypeValue" resultType="com.example.marketing.campaign.infrastructure.persistence.BlacklistPO">
+        SELECT <include refid="columns"/> FROM blacklist WHERE type = #{type} AND value = #{value}
+    </select>
+
+    <delete id="delete">
+        DELETE FROM blacklist WHERE id = #{id}
+    </delete>
+
+    <sql id="filters">
+        <where>
+            <if test="type != null">AND type = #{type}</if>
+            <if test="value != null">AND value = #{value}</if>
+        </where>
+    </sql>
+
+    <select id="search" resultType="com.example.marketing.campaign.infrastructure.persistence.BlacklistPO">
+        SELECT <include refid="columns"/> FROM blacklist
+        <include refid="filters"/>
+        ORDER BY id DESC
+        LIMIT #{offset}, #{limit}
+    </select>
+
+    <select id="count" resultType="int">
+        SELECT COUNT(*) FROM blacklist
+        <include refid="filters"/>
+    </select>
+
+    <select id="findActive" resultType="com.example.marketing.campaign.infrastructure.persistence.BlacklistPO">
+        SELECT <include refid="columns"/> FROM blacklist
+        WHERE type = #{type} AND (expire_at IS NULL OR expire_at &gt; #{now})
+    </select>
+</mapper>

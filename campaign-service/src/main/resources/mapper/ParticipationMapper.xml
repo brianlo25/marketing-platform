@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.campaign.infrastructure.persistence.ParticipationMapper">
+
+    <sql id="columns">
+        id, campaign_id, user_id, seq, biz_date, idempotency_key, result, prize_id, cost, grant_status, source,
+        client_ip, device_id, participated_at, created_at, updated_at, version
+    </sql>
+
+    <insert id="insert">
+        INSERT INTO participation (<include refid="columns"/>)
+        VALUES (#{id}, #{campaignId}, #{userId}, #{seq}, #{bizDate}, #{idempotencyKey}, #{result}, #{prizeId},
+                #{cost}, #{grantStatus}, #{source}, #{clientIp}, #{deviceId}, #{participatedAt}, #{createdAt},
+                #{updatedAt}, #{version})
+    </insert>
+
+    <select id="findById" resultType="com.example.marketing.campaign.infrastructure.persistence.ParticipationPO">
+        SELECT <include refid="columns"/> FROM participation WHERE id = #{id}
+    </select>
+
+    <update id="markGranted">
+        UPDATE participation
+        SET grant_status = 'GRANTED', updated_at = #{now}, version = version + 1
+        WHERE id = #{id} AND grant_status = 'PENDING'
+    </update>
+
+    <sql id="filters">
+        WHERE campaign_id = #{q.campaignId}
+        <if test="q.userId != null">AND user_id = #{q.userId}</if>
+        <if test="q.result != null">AND result = #{q.result}</if>
+        <if test="q.from != null">AND participated_at &gt;= #{q.from}</if>
+        <if test="q.to != null">AND participated_at &lt; #{q.to}</if>
+    </sql>
+
+    <select id="search" resultType="com.example.marketing.campaign.infrastructure.persistence.ParticipationPO">
+        SELECT <include refid="columns"/> FROM participation
+        <include refid="filters"/>
+        ORDER BY participated_at DESC, id DESC
+        LIMIT #{offset}, #{limit}
+    </select>
+
+    <select id="count" resultType="int">
+        SELECT COUNT(*) FROM participation
+        <include refid="filters"/>
+    </select>
+
+    <select id="findByUser" resultType="com.example.marketing.campaign.infrastructure.persistence.ParticipationPO">
+        SELECT <include refid="columns"/> FROM participation
+        WHERE user_id = #{userId}
+        <if test="campaignId != null">AND campaign_id = #{campaignId}</if>
+        <if test="beforeId != null">AND id &lt; #{beforeId}</if>
+        ORDER BY id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="countIssuedByPrize" resultType="com.example.marketing.campaign.infrastructure.persistence.IdCountPO">
+        SELECT prize_id AS id, COUNT(*) AS cnt FROM participation
+        WHERE campaign_id = #{campaignId} AND result = 'WIN'
+        GROUP BY prize_id
+    </select>
+
+    <select id="sumCostCents" resultType="long">
+        SELECT COALESCE(SUM(cost * 100), 0) FROM participation WHERE campaign_id = #{campaignId}
+    </select>
+
+    <select id="countByUserActiveBetween"
+            resultType="com.example.marketing.campaign.infrastructure.persistence.IdCountPO">
+        SELECT user_id AS id, COUNT(*) AS cnt FROM participation
+        WHERE campaign_id = #{campaignId}
+          AND user_id IN (SELECT DISTINCT user_id FROM participation
+                          WHERE campaign_id = #{campaignId}
+                            AND participated_at &gt;= #{from} AND participated_at &lt; #{to})
+        GROUP BY user_id
+    </select>
+
+    <select id="countByUser" resultType="com.example.marketing.campaign.infrastructure.persistence.IdCountPO">
+        SELECT user_id AS id, COUNT(*) AS cnt FROM participation
+        WHERE campaign_id = #{campaignId}
+        GROUP BY user_id
+    </select>
+</mapper>

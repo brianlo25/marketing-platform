@@ -1,9 +1,9 @@
 package com.example.marketing.campaign.domain;
 
 import com.example.marketing.campaign.domain.model.Campaign;
-import com.example.marketing.campaign.domain.model.PlayType;
 import com.example.marketing.campaign.domain.model.Prize;
 import com.example.marketing.campaign.domain.model.ValidityType;
+import com.example.marketing.campaign.domain.participation.PlayStrategies;
 import com.example.marketing.common.error.FieldViolation;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -18,8 +18,6 @@ import java.util.Objects;
  */
 public final class CampaignSubmitValidator {
 
-    public static final int MAX_LOTTERY_PRIZES = 10;
-    public static final int MAX_PROBABILITY_BP = 10_000;
     public static final int MAX_VALID_DAYS = 365;
 
     private CampaignSubmitValidator() {
@@ -74,17 +72,11 @@ public final class CampaignSubmitValidator {
             violations.add(new FieldViolation("prizes", "at least one prize is required"));
             return;
         }
-        if (campaign.getPlayType() == PlayType.COUPON_CLAIM && prizes.size() != 1) {
-            violations.add(new FieldViolation("prizes", "COUPON_CLAIM requires exactly one prize"));
-        }
-        if (campaign.getPlayType() == PlayType.LOTTERY && prizes.size() > MAX_LOTTERY_PRIZES) {
-            violations.add(new FieldViolation("prizes", "LOTTERY allows at most " + MAX_LOTTERY_PRIZES + " prizes"));
-        }
-        int probabilitySum = 0;
+        // prize count and probabilities depend on the play type (PRD CMP-101)
+        violations.addAll(PlayStrategies.of(campaign.getPlayType()).validate(campaign));
         for (int i = 0; i < prizes.size(); i++) {
             Prize prize = prizes.get(i);
             String path = "prizes[" + i + "]";
-            probabilitySum += validateProbability(campaign.getPlayType(), prize, path, violations);
             if (prize.getName() == null || prize.getName().isBlank()) {
                 violations.add(new FieldViolation(path + ".name", "is required"));
             }
@@ -94,26 +86,6 @@ public final class CampaignSubmitValidator {
             validateCoupon(prize, path + ".coupon", violations);
             validateValidity(prize, now, path + ".coupon.validity", violations);
         }
-        if (campaign.getPlayType() == PlayType.LOTTERY && probabilitySum > MAX_PROBABILITY_BP) {
-            violations.add(new FieldViolation("prizes", "sum of probabilityBp must not exceed " + MAX_PROBABILITY_BP));
-        }
-    }
-
-    private static int validateProbability(PlayType playType, Prize prize, String path,
-                                           List<FieldViolation> violations) {
-        Integer bp = prize.getProbabilityBp();
-        if (playType == PlayType.COUPON_CLAIM) {
-            if (bp != null) {
-                violations.add(new FieldViolation(path + ".probabilityBp", "must be empty for COUPON_CLAIM"));
-            }
-            return 0;
-        }
-        if (bp == null || bp < 1 || bp > MAX_PROBABILITY_BP) {
-            violations.add(new FieldViolation(path + ".probabilityBp",
-                    "is required for LOTTERY and must be between 1 and " + MAX_PROBABILITY_BP));
-            return 0;
-        }
-        return bp;
     }
 
     private static void validateCoupon(Prize prize, String path, List<FieldViolation> violations) {

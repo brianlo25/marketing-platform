@@ -65,7 +65,7 @@ flowchart LR
 |---|---|---|---|
 | marketing-gateway | 路由、JWT 驗證（admin／app 分開）、依 IP／用戶限流、注入身分 header、阻擋 `/internal/**` | 無（Redis 限流計數） | Redis |
 | campaign-service | 活動 CRUD、狀態機、審核、預熱、參與（Lua 扣減）、落庫、發獎、對帳、黑名單、券包、核銷、到期掃描 | `mkt_campaign` | audience（eligibility、人群鎖定） |
-| audience-service | 標籤定義、用戶屬性副本、行為日聚合、規則樹、版本、快照、動態判斷、參與門檻判斷 | `mkt_audience` | mock（全量同步） |
+| audience-service | 標籤定義、用戶屬性副本、行為日聚合、規則樹、版本、快照、動態判斷、參與門檻判斷（M2 先提供用戶屬性副本與等級／新客判斷） | `mkt_audience` | mock（全量同步） |
 | reach-service | 模板、觸達任務、執行批次與分片、頻控、勿擾、去重、通道限流與重試、回執、站內信、轉換歸因、全域設定 | `mkt_reach` | audience（快照、判斷）、mock（聯絡資訊、通道） |
 | mock-service | 會員資料產生與查詢、行為事件產生、訂單付款模擬、4 個通道商模擬（延遲／失敗率／QPS）、開發用 JWT 簽發 | `mkt_mock` | 無 |
 
@@ -204,6 +204,8 @@ sequenceDiagram
     end
     Note over MQ,C: COMMIT 遺失時 broker 回查：<br/>HEXISTS journal participationId → COMMIT／ROLLBACK
 ```
+
+> **實作補充（M2）**：half message 在 Lua 之前送出，所以訊息只帶「參與請求」（含抽出的候選獎品）；`seq`、實際獎品（抽獎可能因庫存或預算不足降為 MISS）與成本由 Lua 原子地寫進流水，落庫消費端以流水為準，詳見 ADR-0002 的實作補充。
 
 **Lua 腳本**（`participate.lua`，所有 key 使用 `{campaignId}` hash tag 落在同一個 slot）
 

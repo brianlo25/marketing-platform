@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.campaign.infrastructure.persistence.UserCouponMapper">
+
+    <sql id="columns">
+        id, user_id, campaign_id, prize_id, participation_id, coupon_name, coupon_type, face_value, discount_percent,
+        min_spend, max_discount, valid_from, valid_to, status, used_at, order_id, expiring_notified, created_at,
+        updated_at, version
+    </sql>
+
+    <insert id="insert">
+        INSERT INTO user_coupon (<include refid="columns"/>)
+        VALUES (#{id}, #{userId}, #{campaignId}, #{prizeId}, #{participationId}, #{couponName}, #{couponType},
+                #{faceValue}, #{discountPercent}, #{minSpend}, #{maxDiscount}, #{validFrom}, #{validTo}, #{status},
+                #{usedAt}, #{orderId}, #{expiringNotified}, #{createdAt}, #{updatedAt}, #{version})
+    </insert>
+
+    <select id="findByUser" resultType="com.example.marketing.campaign.infrastructure.persistence.UserCouponPO">
+        SELECT <include refid="columns"/> FROM user_coupon
+        WHERE user_id = #{userId}
+        <choose>
+            <when test="status == 'AVAILABLE'">AND status = 'AVAILABLE' AND valid_to &gt;= #{now}</when>
+            <when test="status == 'EXPIRED'">
+                AND (status = 'EXPIRED' OR (status = 'AVAILABLE' AND valid_to &lt; #{now}))
+            </when>
+            <when test="status != null">AND status = #{status}</when>
+        </choose>
+        <if test="beforeId != null">AND id &lt; #{beforeId}</if>
+        ORDER BY id DESC
+        LIMIT #{limit}
+    </select>
+
+    <sql id="filters">
+        <where>
+            <if test="userId != null">AND user_id = #{userId}</if>
+            <if test="campaignId != null">AND campaign_id = #{campaignId}</if>
+            <if test="status != null">AND status = #{status}</if>
+        </where>
+    </sql>
+
+    <select id="search" resultType="com.example.marketing.campaign.infrastructure.persistence.UserCouponPO">
+        SELECT <include refid="columns"/> FROM user_coupon
+        <include refid="filters"/>
+        ORDER BY id DESC
+        LIMIT #{offset}, #{limit}
+    </select>
+
+    <select id="count" resultType="int">
+        SELECT COUNT(*) FROM user_coupon
+        <include refid="filters"/>
+    </select>
+
+    <update id="expire">
+        UPDATE user_coupon
+        SET status = 'EXPIRED', updated_at = #{now}, version = version + 1
+        WHERE status = 'AVAILABLE' AND valid_to &lt; #{now}
+        LIMIT #{limit}
+    </update>
+</mapper>

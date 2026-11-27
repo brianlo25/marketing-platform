@@ -7,3 +7,4 @@ com.example.marketing.common.outbox.OutboxAutoConfiguration
 com.example.marketing.common.audit.AuditAutoConfiguration
 com.example.marketing.common.idempotency.AdminIdempotencyAutoConfiguration
 com.example.marketing.common.lock.MarketingRedissonAutoConfiguration
+com.example.marketing.common.mq.MqConsumerAutoConfiguration

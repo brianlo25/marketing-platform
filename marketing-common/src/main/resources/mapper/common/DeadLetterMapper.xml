@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.common.mq.DeadLetterMapper">
+
+    <resultMap id="deadLetter" type="com.example.marketing.common.mq.DeadLetter">
+        <id property="id" column="id"/>
+        <result property="consumerGroup" column="consumer_group"/>
+        <result property="topic" column="topic"/>
+        <result property="tag" column="tag"/>
+        <result property="msgId" column="msg_id"/>
+        <result property="msgKey" column="msg_key"/>
+        <result property="payload" column="payload"/>
+        <result property="errorMessage" column="error_message"/>
+        <result property="reconsumeTimes" column="reconsume_times"/>
+        <result property="status" column="status"/>
+        <result property="resentAt" column="resent_at"/>
+        <result property="resentBy" column="resent_by"/>
+        <result property="createdAt" column="created_at"/>
+        <result property="updatedAt" column="updated_at"/>
+        <result property="version" column="version"/>
+    </resultMap>
+
+    <sql id="columns">
+        id, consumer_group, topic, tag, msg_id, msg_key, payload, error_message, reconsume_times, status, resent_at,
+        resent_by, created_at, updated_at, version
+    </sql>
+
+    <insert id="insert">
+        INSERT INTO mq_dead_letter (<include refid="columns"/>)
+        VALUES (#{id}, #{consumerGroup}, #{topic}, #{tag}, #{msgId}, #{msgKey}, #{payload}, #{errorMessage},
+                #{reconsumeTimes}, #{status}, #{resentAt}, #{resentBy}, #{createdAt}, #{updatedAt}, #{version})
+    </insert>
+
+    <select id="findById" resultMap="deadLetter">
+        SELECT <include refid="columns"/> FROM mq_dead_letter WHERE id = #{id}
+    </select>
+
+    <sql id="filters">
+        <where>
+            <if test="q.consumerGroup != null">AND consumer_group = #{q.consumerGroup}</if>
+            <if test="q.status != null">AND status = #{q.status}</if>
+            <if test="q.from != null">AND created_at &gt;= #{q.from}</if>
+            <if test="q.to != null">AND created_at &lt; #{q.to}</if>
+        </where>
+    </sql>
+
+    <select id="search" resultMap="deadLetter">
+        SELECT id, consumer_group, topic, tag, msg_id, msg_key, '' AS payload, error_message, reconsume_times,
+               status, resent_at, resent_by, created_at, updated_at, version
+        FROM mq_dead_letter
+        <include refid="filters"/>
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{offset}, #{limit}
+    </select>
+
+    <select id="count" resultType="int">
+        SELECT COUNT(*) FROM mq_dead_letter
+        <include refid="filters"/>
+    </select>
+
+    <update id="markHandled">
+        UPDATE mq_dead_letter
+        SET status = #{status}, resent_at = #{at}, resent_by = #{by}, updated_at = #{at}, version = version + 1
+        WHERE id = #{id} AND status = 'NEW'
+    </update>
+
+    <insert id="insertConsumeRecord">
+        INSERT INTO mq_consume_record (id, consumer_group, msg_key, created_at)
+        VALUES (#{id}, #{group}, #{key}, #{at})
+    </insert>
+</mapper>

@@ -101,6 +101,24 @@ public class MyBatisCampaignRepository implements CampaignRepository {
     }
 
     @Override
+    public void updateIssuedCounts(long campaignId, Map<Long, Long> issuedByPrize, Instant now) {
+        issuedByPrize.forEach((prizeId, count) -> prizeMapper.updateIssuedCount(campaignId, prizeId, count, now));
+    }
+
+    @Override
+    public boolean increaseStock(long campaignId, long prizeId, int delta, int expectedVersion, Instant now) {
+        if (campaignMapper.touchRunning(campaignId, expectedVersion, null, now) != 1) {
+            return false;
+        }
+        return prizeMapper.increaseStock(campaignId, prizeId, delta, now) == 1;
+    }
+
+    @Override
+    public boolean extendEnd(long campaignId, Instant endAt, int expectedVersion, Instant now) {
+        return campaignMapper.touchRunning(campaignId, expectedVersion, endAt, now) == 1;
+    }
+
+    @Override
     public List<Long> findIdsByStatusStartingBefore(CampaignStatus status, Instant startBefore, int limit) {
         return campaignMapper.findIdsByStatusStartingBefore(status, startBefore, limit);
     }

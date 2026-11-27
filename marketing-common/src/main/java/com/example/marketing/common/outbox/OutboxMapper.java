@@ -27,6 +27,11 @@ public interface OutboxMapper {
     int markFailedAttempt(@Param("id") long id, @Param("retryCount") int retryCount,
                           @Param("nextRetryAt") Instant nextRetryAt, @Param("status") OutboxStatus status);
 
+    /**
+     * {@code FAILED → NEW} with a fresh retry budget, due immediately (manual resend).
+     */
+    int resetFailed(@Param("id") long id, @Param("now") Instant now);
+
     long countByStatus(@Param("status") OutboxStatus status);
 
     int deleteSentBefore(@Param("before") Instant before, @Param("limit") int limit);

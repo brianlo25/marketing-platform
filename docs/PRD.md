@@ -2,7 +2,7 @@
 
 | 項目 | 內容 |
 |---|---|
-| 文件版本 | v1.1 |
+| 文件版本 | v1.2 |
 | 狀態 | 已確認（2026-11-27），作為 Phase 1-2 設計與 Phase 2 實作的需求依據；v1.1 納入設計階段的釐清 C1–C9 |
 | 最後更新 | 2026-11-27 |
 | 適用範圍 | campaign-service、audience-service、reach-service、marketing-gateway、mock-service |
@@ -264,7 +264,7 @@
 | ID | 功能 | 說明 | 優先級 | 里程碑 |
 |---|---|---|---|---|
 | AUD-001 | 標籤定義管理 | 標籤代碼、名稱、資料型別（`STRING`、`NUMBER`、`BOOLEAN`、`DATE`、`ENUM`）、分類（屬性／行為）、可用運算子。系統內建一組標籤（見 6.9.3）。自訂標籤（`CUSTOM`）的值透過管理 API 批次寫入 | P0 | M3 |
-| AUD-002 | 用戶屬性同步 | 從 mock-service 取得用戶資料：消費 `MKT_USER_EVENT` 中的註冊、資料變更事件即時更新；並提供全量同步（管理 API 觸發） | P0 | M3 |
+| AUD-002 | 用戶屬性同步 | 從 mock-service 取得用戶資料：消費 `MKT_USER_EVENT` 中的註冊、資料變更事件即時更新；並提供全量同步（管理 API 觸發） | P0 | M2（事件同步）／M3（全量同步） |
 | AUD-003 | 行為聚合 | 消費 `MKT_USER_EVENT`，依「用戶 × 事件類型 × 日」累計次數與金額，保留最近 90 天，作為行為條件的資料來源 | P0 | M3 |
 | AUD-004 | 規則樹編輯與驗證 | AND／OR 巢狀，屬性條件與行為條件；儲存時驗證標籤存在、運算子與型別相符、深度與節點數限制 | P0 | M3 |
 | AUD-005 | 人群 CRUD | 名稱、描述、類型（`STATIC`／`DYNAMIC`）、規則樹 | P0 | M3 |
@@ -820,7 +820,7 @@ DRAFT ──activate──► ACTIVE ◄──resume／pause──► PAUSED
 |---|---|
 | M0 | PLT-001、PLT-002 |
 | M1 | CMP-001～CMP-010 |
-| M2 | CMP-011、CMP-012、CMP-101～CMP-104、CMP-201～CMP-206、CMP-301～CMP-307、CMP-401、CMP-403、CMP-404、PLT-011（用戶資料） |
+| M2 | CMP-011、CMP-012、CMP-101～CMP-104、CMP-201～CMP-206、CMP-301～CMP-307、CMP-401、CMP-403、CMP-404、PLT-011（用戶資料）、AUD-002 的事件同步部分（CMP-201、202 需要 audience-service 的用戶屬性） |
 | M3 | AUD-001～AUD-011、CMP-203 串接、PLT-011（行為事件） |
 | M4 | RCH-001～RCH-014、PLT-011（通道） |
 | M5 | RCH-015～RCH-021、CMP-308～CMP-310、PLT-011（訂單） |
@@ -834,4 +834,5 @@ DRAFT ──activate──► ACTIVE ◄──resume／pause──► PAUSED
 |---|---|---|
 | v0.1 | 2026-11-27 | 初稿，待使用者審閱 |
 | v1.0 | 2026-11-27 | 使用者審閱通過；Q1–Q14 全部採用目前假設 |
+| v1.2 | 2026-11-27 | 里程碑順序調整：AUD-002 的事件同步（`user_profile` 副本）與 audience-service 的參與門檻判斷 API 提前到 M2，因為 M2 的會員等級、新客門檻（CMP-201、202）依賴它；人群門檻（CMP-203）仍在 M3 串接。新客的「沒有已付款訂單」在 M5 有訂單事件後才會生效 |
 | v1.1 | 2026-11-27 | 納入設計階段釐清（`docs/design/README.md` C1–C9）：互斥只限 WIN、歸因需轉換目標相符、MISS 算轉換、IN_APP 為內部通道、自訂標籤值 API、`TASK_CANCELLED`、冪等暫時性錯誤可重試、近 N 天含今天、`/internal/v1` 與 `/mock/v1` 路徑 |

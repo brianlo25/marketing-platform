@@ -1,0 +1,119 @@
+package com.example.marketing.mock;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+import com.example.marketing.api.mq.MqTopics;
+import com.example.marketing.mock.support.IntegrationTestBase;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import org.apache.rocketmq.client.consumer.DefaultMQPushConsumer;
+import org.apache.rocketmq.client.consumer.listener.ConsumeConcurrentlyStatus;
+import org.apache.rocketmq.client.consumer.listener.MessageListenerConcurrently;
+import org.apache.rocketmq.common.consumer.ConsumeFromWhere;
+import org.apache.rocketmq.common.message.MessageExt;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpMethod;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+/**
+ * Simulated members and their {@code MKT_USER_EVENT} messages (PRD PLT-011).
+ */
+class MockUserIT extends IntegrationTestBase {
+
+    private static final List<MessageExt> RECEIVED = new CopyOnWriteArrayList<>();
+    private static DefaultMQPushConsumer consumer;
+
+    @Autowired
+    private TestRestTemplate rest;
+    @Autowired
+    private JdbcTemplate jdbc;
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @BeforeAll
+    static void subscribe() throws Exception {
+        consumer = new DefaultMQPushConsumer("GID_TEST_USERS_" + UUID.randomUUID().toString().substring(0, 8));
+        consumer.setNamesrvAddr(ROCKETMQ.getNameServer());
+        consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+        consumer.subscribe(MqTopics.USER_EVENT, "*");
+        consumer.registerMessageListener((MessageListenerConcurrently) (messages, context) -> {
+            RECEIVED.addAll(messages);
+            return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+        });
+        consumer.start();
+    }
+
+    @AfterAll
+    static void unsubscribe() {
+        consumer.shutdown();
+    }
+
+    private JsonNode post(String path, Object body) throws IOException {
+        return objectMapper.readTree(rest.postForEntity(path, body, String.class).getBody());
+    }
+
+    private JsonNode payload(MessageExt message) {
+        try {
+            return objectMapper.readTree(message.getBody()).get("payload");
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private JsonNode awaitEvent(String tag, String userId) {
+        await().atMost(Duration.ofSeconds(60)).until(() -> RECEIVED.stream()
+                .filter(m -> tag.equals(m.getTags()))
+                .anyMatch(m -> userId.equals(payload(m).path("userId").asText())));
+        return RECEIVED.stream().filter(m -> tag.equals(m.getTags())).map(this::payload)
+                .filter(p -> userId.equals(p.path("userId").asText())).findFirst().orElseThrow();
+    }
+
+    @Test
+    void generatedUsersAreStoredAndAnnounced() throws IOException {
+        JsonNode response = post("/mock/v1/users/generate", Map.of("count", 120, "seed", 7,
+                "memberLevel", "GOLD", "registeredDaysAgo", 3));
+        assertThat(response.path("code").asInt()).isZero();
+        assertThat(response.path("data").path("generated").asInt()).isEqualTo(120);
+        String userId = response.path("data").path("sampleUserIds").get(0).asText();
+        assertThat(jdbc.queryForObject("SELECT member_level FROM mock_user WHERE id = ?", String.class,
+                Long.parseLong(userId))).isEqualTo("GOLD");
+
+        JsonNode registered = awaitEvent("USER_REGISTERED", userId);
+        assertThat(registered.path("memberLevel").asText()).isEqualTo("GOLD");
+        Instant registerAt = OffsetDateTime.parse(registered.path("registerAt").asText()).toInstant();
+        assertThat(Duration.between(registerAt, Instant.now()).toDays()).isEqualTo(3);
+        assertThat(registered.has("phone")).as("no contact details in events").isFalse();
+
+        JsonNode user = objectMapper.readTree(rest.getForObject("/mock/v1/users/" + userId, String.class));
+        assertThat(user.path("data").path("phone").asText()).contains("***");
+    }
+
+    @Test
+    void profileChangesAreAnnouncedWithOnlyTheChangedFields() throws IOException {
+        String userId = post("/mock/v1/users/generate", Map.of("count", 1, "memberLevel", "NORMAL"))
+                .path("data").path("sampleUserIds").get(0).asText();
+
+        String body = rest.exchange("/mock/v1/users/" + userId, HttpMethod.PATCH,
+                new HttpEntity<>(Map.of("memberLevel", "PLATINUM")), String.class).getBody();
+        assertThat(objectMapper.readTree(body).path("data").path("memberLevel").asText()).isEqualTo("PLATINUM");
+
+        JsonNode changed = awaitEvent("USER_PROFILE_UPDATED", userId);
+        assertThat(changed.path("memberLevel").asText()).isEqualTo("PLATINUM");
+        assertThat(changed.path("city").isNull()).isTrue();
+    }
+}

@@ -48,6 +48,23 @@ public interface CampaignRepository {
     CampaignPage search(CampaignSearch search, int offset, int limit);
 
     /**
+     * Writes back the DB issued count per prize (reconciliation; not real-time).
+     */
+    void updateIssuedCounts(long campaignId, java.util.Map<Long, Long> issuedByPrize, Instant now);
+
+    /**
+     * Running-campaign stock increase (PRD CMP-011): raises {@code stock_total} and bumps the campaign version.
+     *
+     * @return {@code false} if the campaign changed meanwhile
+     */
+    boolean increaseStock(long campaignId, long prizeId, int delta, int expectedVersion, Instant now);
+
+    /**
+     * Running-campaign end time extension (PRD CMP-012); bumps the campaign version.
+     */
+    boolean extendEnd(long campaignId, Instant endAt, int expectedVersion, Instant now);
+
+    /**
      * Ids of campaigns in {@code status} whose start time is at or before {@code startBefore}.
      */
     List<Long> findIdsByStatusStartingBefore(CampaignStatus status, Instant startBefore, int limit);

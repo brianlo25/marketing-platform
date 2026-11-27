@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.audience.infrastructure.persistence.UserProfileMapper">
+
+    <select id="findById" resultType="com.example.marketing.audience.infrastructure.persistence.UserProfilePO">
+        SELECT user_id, member_level, gender, birth_date, city, register_at, total_order_count, source_updated_at,
+               created_at, updated_at
+        FROM user_profile WHERE user_id = #{userId}
+    </select>
+
+    <!-- Out-of-order protection: only a newer event replaces the row; source_updated_at must be assigned last
+         because MySQL evaluates the assignments left to right. -->
+    <insert id="upsertRegistered">
+        INSERT INTO user_profile (user_id, member_level, gender, birth_date, city, register_at, total_order_count,
+                                  source_updated_at, created_at, updated_at, version)
+        VALUES (#{userId}, #{memberLevel}, #{gender}, #{birthDate}, #{city}, #{registerAt}, 0, #{sourceUpdatedAt},
+                #{createdAt}, #{updatedAt}, 0)
+        ON DUPLICATE KEY UPDATE
+            member_level = IF(VALUES(source_updated_at) &gt; source_updated_at, VALUES(member_level), member_level),
+            gender = IF(VALUES(source_updated_at) &gt; source_updated_at, VALUES(gender), gender),
+            birth_date = IF(VALUES(source_updated_at) &gt; source_updated_at, VALUES(birth_date), birth_date),
+            city = IF(VALUES(source_updated_at) &gt; source_updated_at, VALUES(city), city),
+            register_at = IF(VALUES(source_updated_at) &gt; source_updated_at, VALUES(register_at), register_at),
+            updated_at = IF(VALUES(source_updated_at) &gt; source_updated_at, VALUES(updated_at), updated_at),
+            version = IF(VALUES(source_updated_at) &gt; source_updated_at, version + 1, version),
+            source_updated_at = GREATEST(source_updated_at, VALUES(source_updated_at))
+    </insert>
+
+    <update id="applyChanges">
+        UPDATE user_profile
+        SET member_level = COALESCE(#{memberLevel}, member_level),
+            gender = COALESCE(#{gender}, gender),
+            birth_date = COALESCE(#{birthDate}, birth_date),
+            city = COALESCE(#{city}, city),
+            updated_at = #{now},
+            version = version + 1,
+            source_updated_at = #{sourceUpdatedAt}
+        WHERE user_id = #{userId} AND source_updated_at &lt; #{sourceUpdatedAt}
+    </update>
+</mapper>

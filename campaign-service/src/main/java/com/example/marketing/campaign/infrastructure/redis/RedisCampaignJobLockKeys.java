@@ -13,4 +13,9 @@ public class RedisCampaignJobLockKeys implements CampaignJobLockKeys {
     public String lockKey(String jobName) {
         return RedisKeys.jobLock(jobName);
     }
+
+    @Override
+    public String reconcileLockKey(long campaignId) {
+        return RedisKeys.reconcileLock(campaignId);
+    }
 }

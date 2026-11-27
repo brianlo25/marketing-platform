@@ -7,6 +7,29 @@ spring:
     name: mock-service
   lifecycle:
     timeout-per-shutdown-phase: 30s
+  datasource:
+    url: jdbc:mysql://${MKT_DB_HOST:localhost}:${MKT_DB_PORT:3306}/mkt_mock?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&rewriteBatchedStatements=true
+    username: ${MKT_MOCK_DB_USERNAME:mkt_mock}
+    # Injected from the environment / K8s Secret; never committed (CLAUDE.md section 7)
+    password: ${MKT_MOCK_DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 3000
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+rocketmq:
+  name-server: ${MKT_ROCKETMQ_NAMESRV:localhost:9876}
+  producer:
+    group: PID_MOCK
+    send-message-timeout: 3000
+
+mybatis:
+  mapper-locations: classpath:mapper/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+    default-statement-timeout: 10
 
 mkt:
   id:
@@ -24,7 +47,7 @@ management:
         enabled: true
       group:
         readiness:
-          include: readinessState,idGenerator
+          include: readinessState,db,idGenerator
         liveness:
           include: livenessState
   tracing:

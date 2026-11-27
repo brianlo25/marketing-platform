@@ -25,6 +25,17 @@ spring:
       password: ${MKT_REDIS_PASSWORD:}
       timeout: 500ms
 
+rocketmq:
+  name-server: ${MKT_ROCKETMQ_NAMESRV:localhost:9876}
+  producer:
+    # used to resend DLQ messages
+    group: PID_AUDIENCE
+    send-message-timeout: 3000
+
+mkt:
+  dlq:
+    enabled: true
+
 mybatis:
   mapper-locations: classpath:mapper/*.xml
   configuration:

@@ -1,5 +1,6 @@
 package com.example.marketing.campaign.application;
 
+import com.example.marketing.campaign.application.participation.ReconcileService;
 import com.example.marketing.campaign.domain.model.Campaign;
 import com.example.marketing.campaign.domain.model.CampaignStatus;
 import com.example.marketing.campaign.domain.model.PreheatStatus;
@@ -52,11 +53,13 @@ public class CampaignLifecycleJob {
     private final String lockKey;
     private final TransactionTemplate tx;
     private final Clock clock;
+    private final ReconcileService reconcile;
 
     public CampaignLifecycleJob(CampaignRepository repository, CampaignCache cache,
                                 CampaignEventPublisher eventPublisher, AudienceReferencePort audienceReferences,
                                 CampaignPreheater preheater, IdGenerator idGenerator, JobLock jobLock,
-                                CampaignJobLockKeys lockKeys, TransactionTemplate tx, Clock clock) {
+                                CampaignJobLockKeys lockKeys, TransactionTemplate tx, Clock clock,
+                                ReconcileService reconcile) {
         this.repository = repository;
         this.cache = cache;
         this.eventPublisher = eventPublisher;
@@ -67,6 +70,7 @@ public class CampaignLifecycleJob {
         this.lockKey = lockKeys.lockKey(LOCK_NAME);
         this.tx = tx;
         this.clock = clock;
+        this.reconcile = reconcile;
     }
 
     /**
@@ -131,6 +135,10 @@ public class CampaignLifecycleJob {
         cache.updateStatus(id, change.to());
         if (change.to().isTerminal() && campaign.getAudienceId() != null) {
             audienceReferences.release(campaign.getAudienceId(), id);
+        }
+        if (change.to() == CampaignStatus.ENDED) {
+            // final reconciliation when the campaign ends (PRD 6.1, 6.4 rule 8)
+            safely(id, "final reconciliation", () -> reconcile.reconcile(id, ReconcileService.TRIGGER_CAMPAIGN_END));
         }
     }
 

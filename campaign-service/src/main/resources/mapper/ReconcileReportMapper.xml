@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.campaign.infrastructure.persistence.ReconcileReportMapper">
+
+    <sql id="columns">
+        id, campaign_id, trigger_type, window_end, journal_checked, journal_repaired, journal_reverted, prize_diffs,
+        budget_diff, user_count_fixed, status, created_at
+    </sql>
+
+    <insert id="insert">
+        INSERT INTO reconcile_report (<include refid="columns"/>)
+        VALUES (#{id}, #{campaignId}, #{triggerType}, #{windowEnd}, #{journalChecked}, #{journalRepaired},
+                #{journalReverted}, #{prizeDiffs}, #{budgetDiff}, #{userCountFixed}, #{status}, #{createdAt})
+    </insert>
+
+    <select id="lastWindowEnd" resultType="java.time.Instant">
+        SELECT MAX(window_end) FROM reconcile_report WHERE campaign_id = #{campaignId}
+    </select>
+
+    <sql id="filters">
+        <where>
+            <if test="campaignId != null">AND campaign_id = #{campaignId}</if>
+            <if test="status != null">AND status = #{status}</if>
+        </where>
+    </sql>
+
+    <select id="search" resultType="com.example.marketing.campaign.infrastructure.persistence.ReconcileReportPO">
+        SELECT <include refid="columns"/> FROM reconcile_report
+        <include refid="filters"/>
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{offset}, #{limit}
+    </select>
+
+    <select id="count" resultType="int">
+        SELECT COUNT(*) FROM reconcile_report
+        <include refid="filters"/>
+    </select>
+</mapper>

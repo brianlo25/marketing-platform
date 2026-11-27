@@ -43,7 +43,7 @@ public class RedisCampaignCache implements CampaignCache {
     }
 
     @Override
-    public void preheat(Campaign campaign) {
+    public void preheat(Campaign campaign, PreheatBaseline baseline) {
         long id = campaign.getId();
         List<Prize> prizes = campaign.getPrizes();
         List<String> keys = new ArrayList<>();
@@ -53,9 +53,11 @@ public class RedisCampaignCache implements CampaignCache {
 
         List<String> args = new ArrayList<>();
         args.add(Long.toString(campaign.getEndAt().plus(RETENTION_AFTER_END).toEpochMilli()));
-        args.add(campaign.getBudgetAmount() == null ? "" : Long.toString(toCents(campaign.getBudgetAmount())));
+        args.add(campaign.getBudgetAmount() == null ? ""
+                : Long.toString(Math.max(0, toCents(campaign.getBudgetAmount()) - baseline.budgetUsedCents())));
         args.add(Integer.toString(prizes.size()));
-        prizes.forEach(prize -> args.add(Integer.toString(prize.getStockTotal())));
+        prizes.forEach(prize -> args.add(Long.toString(
+                Math.max(0, prize.getStockTotal() - baseline.issuedByPrize().getOrDefault(prize.getId(), 0L)))));
         meta(campaign).forEach((field, value) -> {
             args.add(field);
             args.add(value);
@@ -126,6 +128,8 @@ public class RedisCampaignCache implements CampaignCache {
         List<Map<String, String>> items = prizes.stream().map(prize -> {
             Map<String, String> item = new LinkedHashMap<>();
             item.put("id", prize.getId().toString());
+            item.put("name", prize.getName());
+            item.put("couponType", prize.getCouponType().name());
             item.put("probabilityBp", prize.getProbabilityBp() == null ? "0" : prize.getProbabilityBp().toString());
             item.put("unitCostCents", Long.toString(toCents(prize.getUnitCost())));
             return item;

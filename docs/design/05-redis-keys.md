@@ -25,9 +25,9 @@
 | `mkt:campaign:budget:{campaignId}` | STRING | 剩餘預算（分） | `endAt + 7 天` | 未設定預算時不存在 |
 | `mkt:campaign:user-total:{campaignId}` | HASH | field = userId，value = 已參與次數 | `endAt + 7 天` | 每人總限額 |
 | `mkt:campaign:user-daily:{campaignId}:{yyyyMMdd}` | HASH | field = userId，value = 當日次數 | 48 小時 | 每人每日限額；Lua 首次寫入時設定 TTL |
-| `mkt:campaign:journal:{campaignId}` | HASH | field = participationId，value = `userId\|prizeId\|seq\|costCents\|bizDate\|ts` | `endAt + 7 天` | 扣減流水：交易訊息回查、對帳補寫；落庫後刪除 |
+| `mkt:campaign:journal:{campaignId}` | HASH | field = participationId，value = `userId\|prizeId\|seq\|costCents\|bizDate\|ts\|idemKey\|playType`（`prizeId = 0` 為未中獎） | `endAt + 7 天`（Lua 首次寫入時設定） | 扣減流水：參與的最終結果、交易訊息回查、對帳補寫；落庫後刪除 |
 | `mkt:campaign:journal-idx:{campaignId}` | ZSET | member = participationId，score = ts | `endAt + 7 天` | 依時間掃描超過 2 分鐘未落庫的流水 |
-| `mkt:campaign:idem:{userId}:{idempotencyKey}` | STRING | `PROCESSING` 或結果 JSON | 24 小時 | 參與冪等 |
+| `mkt:campaign:idem:{userId}:{idempotencyKey}` | STRING | `PROCESSING` 或結果 JSON | `PROCESSING` 30 秒；最終結果 24 小時 | 參與冪等（暫時性錯誤刪除 key） |
 | `mkt:campaign:idem-admin:{adminId}:{idempotencyKey}` | STRING | `PROCESSING` 或回應 JSON | 24 小時 | 管理端建立類 API 冪等（各服務同構，前綴改為該服務） |
 | `mkt:campaign:rate:{campaignId}:{userId}:{epochSecond}` | STRING | 計數 | 2 秒 | 用戶級限流（固定視窗，每秒 2 次） |
 | `mkt:campaign:mutex:{mutexGroup}:{userId}` | STRING | campaignId | 366 天 | 互斥群組佔位（P1）；參與被拒絕或未中獎時釋放（見 README 釐清事項 C1） |
@@ -42,7 +42,8 @@
 |---|---|---|
 | `participate.lua` | meta、stock、budget、user-total、user-daily、journal、journal-idx | 原子檢查＋扣減（見 [01-architecture §3.2](01-architecture.md#32-參與搶券抽獎)） |
 | `revert.lua` | 同上 | 對帳回補：流水存在才回補並刪除流水（冪等） |
-| `increase-stock.lua` | meta、stock | 追加庫存：只能增加 |
+| `increase-stock.lua` | stock | 追加庫存：key 存在才 `INCRBY`（不建立沒有 TTL 的 key） |
+| `extend.lua` | meta、stock…、budget、user-total、journal、journal-idx | 延後結束時間：更新 `meta.endAt` 並把所有 key 的到期時間改為新的 `endAt + 7 天` |
 | `preheat.lua` | meta、budget、stock… | 預熱：只在 key 不存在時寫入庫存與預算（避免重複預熱覆蓋已扣減的值），`meta` 以新值覆蓋；全部 key 設同一個絕對到期時間（`endAt + 7 天`） |
 | `set-status.lua` | meta | 只在 meta 存在時更新 `status`（狀態轉換後同步、排程每分鐘以 DB 為準補償），不會建立沒有 TTL 的 key |
 
