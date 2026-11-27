@@ -1,0 +1,18 @@
+# Inside Kubernetes (ADR-0010). The deployment sets SPRING_PROFILES_ACTIVE=kubernetes; connection settings come
+# from the platform-config ConfigMap and the Secret as environment variables, overrides from the ConfigMap named
+# after the application (Spring Cloud Kubernetes Config).
+spring:
+  config:
+    import: "optional:kubernetes:"
+  cloud:
+    kubernetes:
+      discovery:
+        enabled: true
+        # only this namespace (the Role grants nothing else)
+        all-namespaces: false
+      config:
+        enabled: true
+        fail-fast: false
+      secrets:
+        # passwords arrive as environment variables from the Secret; not read through the API
+        enabled: false

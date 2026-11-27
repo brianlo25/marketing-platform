@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mock-service
+  labels:
+    app.kubernetes.io/name: mock-service
+data:
+  application.yaml: |
+    # read by Spring Cloud Kubernetes Config (ADR-0010)
+    logging:
+      level:
+        com.example.marketing: INFO

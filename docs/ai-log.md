@@ -240,3 +240,20 @@
 
 - 自訂的限流 bean 取名 `redisRateLimiter`，與 Spring Cloud Gateway 自動設定的 bean 同名，啟動失敗；改名為 `marketingRateLimiter`。
 
+---
+
+## 2026-11-28 — M7 可觀測性、K8s、壓測腳本
+
+**決策**（ADR-0010）
+
+- 映像使用一份共用的 Dockerfile，而不是 Jib：只依賴 Docker，避開本機 TLS 攔截造成的 plugin／base image 下載問題。
+- Spring Cloud Kubernetes 只在 `kubernetes` profile 啟用；叢集內的 `MKT_*_URL` 改為 Service DNS，因為 Gateway 的 reactive discovery 會合併所有來源，若保留 `localhost` 會被路由到錯誤位址。
+- log 不改 JSON（需要新依賴，Spring Boot 3.2 沒有內建）；traceId 已在每行 log 與回應中。
+- 壓測與 demo 腳本使用 Python 標準函式庫，不需要安裝 k6 等工具；搶券壓測預設直接打 campaign-service（帶 Gateway 會注入的 header），否則測到的是 Gateway 每 IP 20／秒的限流。
+
+**過程中的問題與修正**
+
+- Kustomize 不允許讀取 kustomization 目錄之外的檔案，local overlay 無法直接引用 docker-compose 的初始化腳本；把腳本移到 `deploy/init/` 並在該目錄放一個只產生 ConfigMap 的 kustomization，兩邊共用同一份（第一次放在 `deploy/` 會形成包含自己的循環）。
+- 容器使用唯讀根目錄時，RocketMQ client 會在 `user.home` 寫 log；設定 `user.home=/tmp`（emptyDir）。
+- 本機沒有可用的 K8s 叢集，部署只驗證到 manifests 產生與映像建置（已知問題）。
+

@@ -49,6 +49,12 @@
             <artifactId>micrometer-tracing-bridge-brave</artifactId>
         </dependency>
 
+        <!-- Kubernetes discovery and ConfigMap config, active only in the kubernetes profile (ADR-0010) -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-kubernetes-client-all</artifactId>
+        </dependency>
+
         <!-- test -->
         <dependency>
             <groupId>com.example.marketing</groupId>

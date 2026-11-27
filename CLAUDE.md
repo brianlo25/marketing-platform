@@ -242,11 +242,16 @@ mvn -pl campaign-service -am clean verify
 # 本機啟動單一服務
 mvn -pl campaign-service spring-boot:run -Dspring-boot.run.profiles=local
 
-# 打包映像檔（以 Jib 或 Dockerfile，於 M7 確定）
-mvn -pl campaign-service -am package -DskipTests
+# 打包映像檔（Dockerfile，ADR-0010）：全部服務，tag marketing/<module>:local；--kind／--minikube 會載入叢集
+scripts/build-images.sh
+docker build -f deploy/docker/Dockerfile --build-arg MODULE=campaign-service -t marketing/campaign-service:local .
 
-# 部署到本機 K8s（kind / minikube）
+# 部署到本機 K8s（kind / minikube）：先把 secrets.env.example 複製成 secrets.env 並填值
 kubectl apply -k deploy/k8s/overlays/local
+
+# 壓測（需本機完整環境；Python 3 標準函式庫）
+python scripts/loadtest/participation_rush.py --stock 100 --users 1000
+python scripts/loadtest/batch_reach.py --users 100000
 ```
 
 > 新增或變更指令時，同步更新本節。

@@ -1,0 +1,120 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mock-service
+  labels:
+    app.kubernetes.io/name: mock-service
+    app.kubernetes.io/component: mock
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mock-service
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mock-service
+        app.kubernetes.io/component: mock
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /actuator/prometheus
+        prometheus.io/port: "8089"
+    spec:
+      serviceAccountName: marketing-app
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: app
+          image: marketing/mock-service:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8089
+          envFrom:
+            - configMapRef:
+                name: platform-config
+          env:
+            - name: SPRING_PROFILES_ACTIVE
+              value: kubernetes
+            - name: MKT_MOCK_DB_USERNAME
+              valueFrom:
+                configMapKeyRef:
+                  name: platform-config
+                  key: MKT_MOCK_DB_USERNAME
+            - name: MKT_MOCK_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: marketing-secrets
+                  key: MKT_MOCK_DB_PASSWORD
+            - name: MKT_MOCK_TOKENS_ENABLED
+              value: "true"
+            - name: MKT_MOCK_TOKENS_ADMIN_ISSUER
+              value: mkt-admin
+            - name: MKT_MOCK_TOKENS_APP_ISSUER
+              value: mkt-app
+            - name: MKT_MOCK_TOKENS_ADMIN_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: marketing-secrets
+                  key: MKT_JWT_ADMIN_SECRET
+            - name: MKT_MOCK_TOKENS_APP_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: marketing-secrets
+                  key: MKT_JWT_APP_SECRET
+            - name: MKT_JWT_ADMIN_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: marketing-secrets
+                  key: MKT_JWT_ADMIN_SECRET
+            - name: MKT_JWT_APP_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: marketing-secrets
+                  key: MKT_JWT_APP_SECRET
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              exec:
+                # let the endpoints controller remove the pod before shutting down (docs/design/01 section 5)
+                command: ["sh", "-c", "sleep 5"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

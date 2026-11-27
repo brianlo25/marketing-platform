@@ -30,6 +30,7 @@
 | [0007](../adr/0007-audience-rule-evaluation-in-memory.md) | 規則樹統一在 Java 記憶體中判斷，快照以游標分頁載入資料 | — |
 | [0008](../adr/0008-elasticsearch-read-model-sync.md) | ES 讀取模型以 Outbox 通知＋消費端回讀 MySQL 同步，external version 防亂序，重建期間雙寫 | — |
 | [0009](../adr/0009-rule-tree-to-es-candidate-query.md) | 規則樹轉成 ES 候選查詢（超集合），成員資格仍由 `RuleEvaluator` 以 MySQL 資料判斷 | — |
+| [0010](../adr/0010-container-images-and-kubernetes-layout.md) | 映像用共用 Dockerfile；Spring Cloud Kubernetes 只在 `kubernetes` profile 啟用；Kustomize base＋local／prod overlay；log 維持 pattern 格式 | 新增 `spring-cloud-starter-kubernetes-client-all`（既定技術棧） |
 
 ## 3. 對 PRD 的釐清（待確認）
 

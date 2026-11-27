@@ -35,3 +35,6 @@ build/
 ### Local secrets ###
 .env
 deploy/.env
+deploy/k8s/overlays/local/secrets.env
+__pycache__/
+logs/

@@ -1,0 +1,23 @@
+# Non-secret connection settings shared by every service (environment variables; passwords are in the Secret)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: platform-config
+data:
+  MKT_DB_HOST: mysql
+  MKT_DB_PORT: "3306"
+  MKT_CAMPAIGN_DB_USERNAME: mkt_campaign
+  MKT_AUDIENCE_DB_USERNAME: mkt_audience
+  MKT_REACH_DB_USERNAME: mkt_reach
+  MKT_MOCK_DB_USERNAME: mkt_mock
+  MKT_REDIS_HOST: redis
+  MKT_REDIS_PORT: "6379"
+  MKT_ROCKETMQ_NAMESRV: rocketmq-namesrv:9876
+  MKT_ES_URIS: http://elasticsearch:9200
+  # Service DNS; Spring Cloud Kubernetes discovery adds the pod endpoints (ADR-0010)
+  MKT_CAMPAIGN_URL: http://campaign-service:8081
+  MKT_AUDIENCE_URL: http://audience-service:8082
+  MKT_REACH_URL: http://reach-service:8083
+  MKT_MOCK_URL: http://mock-service:8089
+  # user.home: the RocketMQ client writes its logs there; the root filesystem is read-only (/tmp is an emptyDir)
+  JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75 -Duser.timezone=UTC -Duser.home=/tmp

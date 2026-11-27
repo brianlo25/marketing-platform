@@ -17,9 +17,19 @@
 | M4 觸達基礎＋`mkt_reach_record` | ✅ 完成 |
 | M5 進階觸達＋成效彙總（ES aggregation） | ✅ 完成 |
 | M6 Gateway（路由、JWT、限流、開發 token） | ✅ 完成 |
-| M7–M8 | 未開始 |
+| M7 可觀測性、K8s manifests、壓測腳本 | ✅ 完成 |
+| M8 | 未開始 |
 
 ## 已完成
+
+### M7 可觀測性、K8s、壓測腳本（2026-11-28）
+
+- **可觀測性**（PLT-008）：各服務與 Gateway 提供 `/actuator/prometheus`（技術指標＋設計 01 §7 的業務指標，例：`mkt_participation_total`、`mkt_reach_message_total`、`mkt_freq_capped_total`、`mkt_gateway_rate_limited_total`、`mkt_es_fallback_total`）；log pattern 帶服務名與 `traceId spanId`。traceId 的整條路徑都有整合測試：Gateway 把 `traceparent` 轉給服務並在自己的拒絕回應帶同一個 traceId；服務的 `ApiResponse.traceId` 與送出的 MQ 訊息沿用呼叫者的 trace；消費端延續訊息的 trace，寫出的下一個事件（outbox）也是同一個 traceId。
+- **映像**（ADR-0010）：共用的 `deploy/docker/Dockerfile`（temurin 17 JRE、UID 10001、`MaxRAMPercentage=75`、UTC），`scripts/build-images.sh` 建置 5 個映像並可載入 kind／minikube；`.dockerignore` 只送出 jar。已實際建置 mock-service 映像並確認使用者、JVM 參數。
+- **K8s manifests**（PLT-009）：Kustomize `base`（namespace、ServiceAccount＋唯讀 Role、`platform-config`、4 個應用的 Deployment／Service／HPA（CPU 70%、2–6）／ConfigMap，startup／readiness／liveness probe、`preStop`、rolling update、非 root、唯讀根目錄）＋`overlays/local`（mock-service、MySQL／Redis／RocketMQ／ES 單節點與建立 topic 的 Job、副本 1、Gateway NodePort 30080、Secret 由 git 忽略的 `secrets.env` 產生）＋`overlays/prod`（外部中介軟體位址、Ingress、registry 映像、Secret 由部署流程建立）。初始化腳本移到 `deploy/init/` 讓 docker-compose 與 local overlay 共用。兩個 overlay 都以 `kubectl kustomize` 驗證可正確產生。
+- **Spring Cloud Kubernetes**：各服務與 Gateway 加入 `spring-cloud-starter-kubernetes-client-all`，只在 `kubernetes` profile 啟用 discovery 與 ConfigMap 設定（`optional:kubernetes:`）；不在叢集時不啟用，測試不受影響。
+- **壓測腳本**（PLT-010，Python 3 標準函式庫）：`scripts/loadtest/participation_rush.py`（建立並發布限量券活動 → N 個用戶同時搶 → 輸出 QPS、p50／p90／p99、結果分布、成功率，並檢查成功數恰好等於庫存）；`scripts/loadtest/batch_reach.py`（匯入 N 人的 STATIC 人群 → 站內信任務 → 輪詢報表到全部送達，輸出時間與每秒則數，預設 10 萬人、期限 5 分鐘）；共用 `scripts/lib/mkt.py`（之後 demo 也使用）。實測結果在 M8 啟動完整環境後記錄。
+- **測試**：`mvn clean verify` 通過，共 322 個測試、0 失敗（common 55＋16、gateway 2＋8、campaign 88＋39、audience 33＋31、reach 13＋23、mock 2＋12），約 14 分鐘。
 
 ### M6 Gateway（2026-11-28）
 
@@ -177,12 +187,11 @@
 
 ## 進行中
 
-- M7 可觀測性、K8s manifests、壓測腳本。
+- M8 README 與完整 demo 腳本。
 
 ## 下一步
 
-1. **M7**：Prometheus 指標與 traceId、K8s manifests（含 ES）、壓測腳本（10 萬人站內信）。
-2. **M8**：README 與完整 demo 腳本。
+1. **M8**：README、完整 demo 腳本（建立活動 → 圈人 → 觸達 → 用戶參與 → 查看成效），並在本機完整環境執行 demo 與兩個壓測腳本。
 
 ## 已知問題
 
@@ -195,7 +204,7 @@
 - **延後結束時間後 Redis 更新失敗**：DB 已更新但 Redis `meta.endAt` 仍為舊值時，參與會在舊時間停止（只會提早、不會延後）；需由 ADMIN 執行手動預熱（`/preheat`）修正。之後可讓生命週期排程一併同步 `endAt`。
 - **本地交易結果不明的極端情況**：Lua 逾時但其實稍後執行成功時，用戶會看到「系統忙碌」而參與仍落庫（ADR-0002 實作補充）。
 - `RocketMqContainer` 讓 broker 宣告 Docker 主機位址；遠端 Docker（非本機）時 `mqadmin` 從容器內連回該位址可能失敗，CI 若使用遠端 Docker 需調整。
-- Spring Cloud Kubernetes 尚未加入：本機以 `spring.cloud.discovery.client.simple.instances` 指定位址（campaign → audience：`MKT_AUDIENCE_URL`；audience → mock：`MKT_MOCK_URL`），K8s 服務發現在 M7。
+- **K8s 部署未實際套用**：這台機器的 Docker Desktop 沒有啟用 Kubernetes（`kubernetes.docker.internal:6443` 拒絕連線），也沒有 kind／minikube；manifests 以 `kubectl kustomize` 驗證可產生，映像已實際建置，但沒有在叢集中跑過。啟用叢集後執行 `scripts/build-images.sh --kind`（或 `--minikube`）與 `kubectl apply -k deploy/k8s/overlays/local`。
 - mock-service 採用簡化的套件結構（模擬元件，不套用四層架構）。
 - **CMP-312 參與記錄索引**：P1，延後（PRD Q16）。
 - **mock 通道的 QPS 計數在記憶體**：mock-service 為單一副本，所以以每秒固定視窗計數；`records` 只支援 `messageId` 篩選（通道請求不含 userId）。

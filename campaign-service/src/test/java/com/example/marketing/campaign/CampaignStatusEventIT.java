@@ -111,6 +111,26 @@ class CampaignStatusEventIT extends IntegrationTestBase {
     }
 
     @Test
+    void theCallersTraceContinuesIntoTheResponseAndTheEvent() {
+        // PRD PLT-008: one trace id from the incoming request (gateway) to the event the consumers receive
+        String traceId = UUID.randomUUID().toString().replace("-", "");
+        String traceparent = "00-" + traceId + "-" + traceId.substring(0, 16) + "-01";
+        Instant now = Instant.now();
+        String id = api.post("/api/v1/admin/campaigns", "op-1", "OPERATOR", AdminApi.couponClaim(
+                "trace-" + traceId.substring(0, 8), now.plus(Duration.ofDays(1)), now.plus(Duration.ofDays(2))))
+                .read("$.data.id");
+        Response submitted = api.call(org.springframework.http.HttpMethod.POST,
+                "/api/v1/admin/campaigns/" + id + "/submit", "op-1", "OPERATOR", null,
+                java.util.Map.of("traceparent", traceparent));
+        assertThat(submitted.status()).isEqualTo(200);
+        assertThat(submitted.<String>read("$.traceId")).as("ApiResponse.traceId").isEqualTo(traceId);
+
+        MessageExt message = awaitMessage(id + ":PENDING_REVIEW");
+        assertThat(message.getUserProperty("traceparent")).as("the event carries the same trace")
+                .startsWith("00-" + traceId + "-");
+    }
+
+    @Test
     void scanSendsRecordsMissedByTheImmediatePath() {
         long outboxId = 1_700_000_000_000_000_001L + (System.nanoTime() % 1_000_000);
         String key = "scan-" + outboxId;

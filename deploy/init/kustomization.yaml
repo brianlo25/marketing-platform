@@ -1,0 +1,11 @@
+# ConfigMaps of the docker-compose init scripts for the local K8s overlay (deploy/k8s/overlays/local/infra).
+# Kustomize only reads files below a kustomization, so the shared scripts are generated here: one copy for both.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+configMapGenerator:
+  - name: mysql-init
+    files:
+      - mysql/01-create-schemas.sh
+  - name: rocketmq-init-topics
+    files:
+      - rocketmq/init-topics.sh

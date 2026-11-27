@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: audience-service
+  labels:
+    app.kubernetes.io/name: audience-service
+data:
+  application.yaml: |
+    # read by Spring Cloud Kubernetes Config (ADR-0010); overrides application.yml in the cluster
+    logging:
+      level:
+        com.example.marketing: INFO

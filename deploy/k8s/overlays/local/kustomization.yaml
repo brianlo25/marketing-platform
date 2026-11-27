@@ -1,0 +1,109 @@
+# Local cluster (kind / minikube): apps + mock-service + single-node middleware.
+#   cp deploy/k8s/overlays/local/secrets.env.example deploy/k8s/overlays/local/secrets.env   # then set values
+#   scripts/build-images.sh --kind        # or --minikube
+#   kubectl apply -k deploy/k8s/overlays/local
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: marketing
+resources:
+  - ../../base
+  - infra
+  - mock
+secretGenerator:
+  - name: marketing-secrets
+    envs:
+      - secrets.env
+generatorOptions:
+  disableNameSuffixHash: true
+patches:
+  # gateway reachable from the host: kubectl port-forward, or the NodePort 30080
+  - target:
+      kind: Service
+      name: marketing-gateway
+    patch: |-
+      - op: replace
+        path: /spec/type
+        value: NodePort
+      - op: add
+        path: /spec/ports/0/nodePort
+        value: 30080
+  - target:
+      kind: ConfigMap
+      name: marketing-gateway
+    patch: |-
+      - op: replace
+        path: /data/application.yaml
+        value: |
+          # local cluster: demo scripts drive mock-service through the gateway (PRD PLT-003)
+          mkt:
+            gateway:
+              trust-forwarded-for: false
+              mock-routes: true
+  - target:
+      kind: Deployment
+      name: marketing-gateway
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: marketing-gateway
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 1
+      - op: replace
+        path: /spec/maxReplicas
+        value: 2
+  - target:
+      kind: Deployment
+      name: campaign-service
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: campaign-service
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 1
+      - op: replace
+        path: /spec/maxReplicas
+        value: 2
+  - target:
+      kind: Deployment
+      name: audience-service
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: audience-service
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 1
+      - op: replace
+        path: /spec/maxReplicas
+        value: 2
+  - target:
+      kind: Deployment
+      name: reach-service
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: reach-service
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 1
+      - op: replace
+        path: /spec/maxReplicas
+        value: 2

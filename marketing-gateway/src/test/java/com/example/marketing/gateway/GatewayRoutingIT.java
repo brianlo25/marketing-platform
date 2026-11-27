@@ -106,6 +106,20 @@ class GatewayRoutingIT extends GatewayTestBase {
     }
 
     @Test
+    void theTraceOfTheCallerReachesTheServices() throws Exception {
+        // PRD PLT-008: the same trace id at the gateway and in the service it calls
+        String traceId = java.util.UUID.randomUUID().toString().replace("-", "");
+        String traceparent = "00-" + traceId + "-" + traceId.substring(16) + "-01";
+        JsonNode forwarded = forwarded(call(HttpMethod.GET, "/api/v1/admin/campaigns",
+                adminToken("alice", "OPERATOR"), h -> h.set("traceparent", traceparent)));
+        assertThat(forwarded.path("headers").path("traceparent").asText()).startsWith("00-" + traceId + "-");
+
+        JsonNode rejected = json(call(HttpMethod.GET, "/api/v1/admin/campaigns", null,
+                h -> h.set("traceparent", traceparent)));
+        assertThat(rejected.path("traceId").asText()).isEqualTo(traceId);
+    }
+
+    @Test
     void routesReachTheirServices() throws Exception {
         String admin = adminToken("root", "ADMIN");
         String app = appToken(2_000_001L, null);

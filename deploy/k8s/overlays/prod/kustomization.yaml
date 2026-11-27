@@ -1,0 +1,59 @@
+# Production: managed MySQL / Redis / RocketMQ / Elasticsearch (connection settings below), no mock-service.
+# The Secret "marketing-secrets" is created by the deployment pipeline beforehand (never in git):
+#   MKT_{CAMPAIGN,AUDIENCE,REACH}_DB_PASSWORD, MKT_REDIS_PASSWORD, MKT_JWT_ADMIN_SECRET, MKT_JWT_APP_SECRET,
+#   ES_USERNAME, ES_PASSWORD
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: marketing
+resources:
+  - ../../base
+  - ingress.yaml
+images:
+  # replace with the registry and the release tag
+  - name: marketing/marketing-gateway
+    newName: registry.example.com/marketing/marketing-gateway
+    newTag: "0.1.0"
+  - name: marketing/campaign-service
+    newName: registry.example.com/marketing/campaign-service
+    newTag: "0.1.0"
+  - name: marketing/audience-service
+    newName: registry.example.com/marketing/audience-service
+    newTag: "0.1.0"
+  - name: marketing/reach-service
+    newName: registry.example.com/marketing/reach-service
+    newTag: "0.1.0"
+patches:
+  - target:
+      kind: ConfigMap
+      name: platform-config
+    patch: |-
+      - op: replace
+        path: /data/MKT_DB_HOST
+        value: mysql.prod.internal
+      - op: replace
+        path: /data/MKT_REDIS_HOST
+        value: redis.prod.internal
+      - op: replace
+        path: /data/MKT_ROCKETMQ_NAMESRV
+        value: rocketmq-namesrv.prod.internal:9876
+      - op: replace
+        path: /data/MKT_ES_URIS
+        value: https://elasticsearch.prod.internal:9200
+      # the member / channel integration that replaces mock-service [assumption, ADR-0010]
+      - op: replace
+        path: /data/MKT_MOCK_URL
+        value: http://member-channel-adapter.integration:8080
+  - target:
+      kind: Deployment
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Always
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: 500m
+            memory: 1Gi
+          limits:
+            memory: 2Gi

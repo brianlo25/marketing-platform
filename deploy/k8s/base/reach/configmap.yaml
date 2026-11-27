@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: reach-service
+  labels:
+    app.kubernetes.io/name: reach-service
+data:
+  application.yaml: |
+    # read by Spring Cloud Kubernetes Config (ADR-0010); overrides application.yml in the cluster
+    logging:
+      level:
+        com.example.marketing: INFO

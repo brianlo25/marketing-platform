@@ -500,7 +500,8 @@ sequenceDiagram
 | 指標 | Micrometer → `/actuator/prometheus`。自訂指標見下表 |
 | Tracing | Micrometer Tracing（Brave bridge，只做 context 傳遞與 log 關聯，不強制接 exporter）；HTTP 使用 W3C `traceparent`；MQ 由 common 的 producer／consumer 包裝在訊息 user property 中帶 `traceparent` 並在消費端還原 |
 | traceId 回應 | `ApiResponse.traceId` 取目前 span 的 traceId |
-| Log | JSON 格式（Logback encoder 使用 Spring Boot 3.2 內建能力或 logstash 格式的 pattern，M7 決定），MDC 帶 `traceId`、`spanId`、`service` |
+| Log | Spring Boot 預設 pattern，每行帶 `[服務名] [thread] [traceId spanId]`（MDC）；不引入 JSON encoder（[ADR-0010](../adr/0010-container-images-and-kubernetes-layout.md)） |
+| 驗證 | 整合測試確認同一個 traceId 從 Gateway 轉送到服務（`traceparent`）、出現在服務的 `ApiResponse.traceId` 與送出的 MQ 訊息，並由消費端延續到它寫出的下一個事件 |
 
 **自訂指標（主要）**
 
@@ -526,7 +527,7 @@ sequenceDiagram
 
 ---
 
-## 8. 部署架構（K8s，細節於 M7 定案）
+## 8. 部署架構（K8s，M7 定案：[ADR-0010](../adr/0010-container-images-and-kubernetes-layout.md)）
 
 ```
 namespace: marketing
@@ -542,7 +543,9 @@ namespace: marketing
                        prod overlay：假設使用外部託管服務，只提供連線設定
 ```
 
-- **服務發現**：K8s 環境使用 Spring Cloud Kubernetes Discovery＋Spring Cloud LoadBalancer，Feign 以服務名稱呼叫（`audience-service`）；本機非 K8s 環境以 `spring.cloud.discovery.client.simple.instances` 指向 `localhost:<port>`。
+- **服務發現**：K8s 環境使用 Spring Cloud Kubernetes Discovery＋Spring Cloud LoadBalancer，Feign 以服務名稱呼叫（`audience-service`）；本機非 K8s 環境以 `spring.cloud.discovery.client.simple.instances` 指向 `localhost:<port>`。叢集內 `MKT_*_URL` 設為 Service DNS，避免 Gateway 的 reactive discovery 合併到 `localhost`（ADR-0010）。
+- **檔案結構**：`deploy/k8s/base`（namespace、RBAC、`platform-config`、gateway／campaign／audience／reach 的 Deployment＋Service＋HPA＋ConfigMap）、`overlays/local`（mock-service、MySQL／Redis／RocketMQ／ES 單節點、topic 建立 Job、NodePort 30080、`secretGenerator` 讀取 git 忽略的 `secrets.env`）、`overlays/prod`（外部中介軟體位址、Ingress、映像 registry、Secret 由部署流程建立）。MySQL 與 RocketMQ 的初始化腳本放在 `deploy/init/`，docker-compose 與 local overlay 共用。
+- **容器**：非 root（UID 10001）、唯讀根目錄（`/tmp` 為 emptyDir，`user.home=/tmp` 供 RocketMQ client 寫 log）、`startupProbe` 最多 3 分鐘、rolling update `maxUnavailable: 0`。
 - **設定**：`spring.config.import=optional:kubernetes:`；敏感值一律來自 Secret 轉成的環境變數。
 - **Probe**：`/actuator/health/readiness`、`/actuator/health/liveness`；readiness 包含 DB、Redis；Elasticsearch 只納入 health、不納入 readiness（ES 不可用時有降級，PRD 6.20 規則 9）；RocketMQ 連線不納入 readiness（避免 MQ 短暫異常讓整個服務被摘除），改以指標告警。
 - **時區**：容器 JVM 參數 `-Duser.timezone=UTC`；JDBC `connectionTimeZone=UTC`；業務日由 `BusinessClock`（`Asia/Taipei`）計算。

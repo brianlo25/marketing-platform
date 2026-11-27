@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: reach-service
+  labels:
+    app.kubernetes.io/name: reach-service
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: reach-service
+  ports:
+    - name: http
+      port: 8083
+      targetPort: http

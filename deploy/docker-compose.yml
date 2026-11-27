@@ -29,7 +29,7 @@ services:
       - "${MKT_DB_PORT:-3306}:3306"
     volumes:
       - mysql-data:/var/lib/mysql
-      - ./mysql/init:/docker-entrypoint-initdb.d:ro
+      - ./init/mysql:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
       interval: 5s
@@ -95,7 +95,7 @@ services:
     depends_on:
       - rocketmq-broker
     volumes:
-      - ./rocketmq/init-topics.sh:/home/rocketmq/init/init-topics.sh:ro
+      - ./init/rocketmq/init-topics.sh:/home/rocketmq/init/init-topics.sh:ro
 
   # Read model for audience and reach (CLAUDE.md 6.7, docs/design/06-es-index.md). Single node; security is off
   # locally only (PRD Q15). The services create their indices and aliases on start-up.
