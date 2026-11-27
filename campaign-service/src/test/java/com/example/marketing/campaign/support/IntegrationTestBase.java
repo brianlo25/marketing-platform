@@ -36,6 +36,9 @@ public abstract class IntegrationTestBase {
         ROCKETMQ.createTopic(MqTopics.CAMPAIGN_STATUS_CHANGED, "NORMAL");
         ROCKETMQ.createTopic(MqTopics.CAMPAIGN_PARTICIPATED, "TRANSACTION");
         ROCKETMQ.createTopic(MqTopics.REWARD_GRANT, "NORMAL");
+        ROCKETMQ.createTopic(MqTopics.USER_EVENT, "NORMAL");
+        ROCKETMQ.createTopic(MqTopics.COUPON_EXPIRING, "NORMAL");
+        ROCKETMQ.createTopic(MqTopics.COUPON_REDEEMED, "NORMAL");
     }
 
     @DynamicPropertySource

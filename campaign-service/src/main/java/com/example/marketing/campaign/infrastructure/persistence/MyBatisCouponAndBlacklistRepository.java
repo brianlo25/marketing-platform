@@ -75,6 +75,42 @@ public class MyBatisCouponAndBlacklistRepository
         return couponMapper.expire(now, limit);
     }
 
+    @Override
+    public List<UserCoupon> findExpiring(Instant now, Instant until, int limit) {
+        return couponMapper.findExpiring(now, until, limit).stream().map(converter::toDomain).toList();
+    }
+
+    @Override
+    public boolean markExpiringNotified(long id, Instant now) {
+        return couponMapper.markExpiringNotified(id, now) == 1;
+    }
+
+    @Override
+    public List<UserCoupon> findByIds(java.util.Collection<Long> ids) {
+        return ids.isEmpty() ? List.of() : couponMapper.findByIds(ids).stream().map(converter::toDomain).toList();
+    }
+
+    @Override
+    public int markUsed(java.util.Collection<Long> ids, long orderId, Instant at) {
+        return ids.isEmpty() ? 0 : couponMapper.markUsed(ids, orderId, at);
+    }
+
+    @Override
+    public java.util.Map<Long, java.util.Map<String, Long>> countByPrizeAndStatus(long campaignId) {
+        java.util.Map<Long, java.util.Map<String, Long>> counts = new java.util.HashMap<>();
+        for (java.util.Map<String, Object> row : couponMapper.countByPrizeAndStatus(campaignId)) {
+            long prizeId = ((Number) value(row, "prizeId")).longValue();
+            counts.computeIfAbsent(prizeId, p -> new java.util.HashMap<>())
+                    .put(value(row, "status").toString(), ((Number) value(row, "total")).longValue());
+        }
+        return counts;
+    }
+
+    private static Object value(java.util.Map<String, Object> row, String key) {
+        Object value = row.get(key);
+        return value != null ? value : row.get(key.toUpperCase());
+    }
+
     // ---- blacklist
 
     @Override

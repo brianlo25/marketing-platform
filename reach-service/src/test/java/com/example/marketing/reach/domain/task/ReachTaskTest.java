@@ -26,9 +26,9 @@ class ReachTaskTest {
         assertCode(() -> draft(draftWith("SCHEDULED", false, NOW.plusSeconds(30), null, null)),
                 ReachErrorCode.SCHEDULE_TIME_INVALID);
         assertCode(() -> draft(draftWith("SCHEDULED", true, null, 0, null)), ReachErrorCode.TASK_CONFIG_INVALID);
-        assertCode(() -> draft(new TaskDraft("t", TaskType.SCHEDULED, Channel.SMS, 1L, Map.of(), 2L, null, true,
+        assertCode(() -> draft(TaskDraft.scheduled("t", Channel.SMS, 1L, Map.of(), 2L, null, true,
                 null, null, ConversionGoal.CAMPAIGN_PARTICIPATION, null)), ReachErrorCode.TASK_CONFIG_INVALID);
-        assertCode(() -> draft(new TaskDraft("t", TaskType.SCHEDULED, Channel.SMS, 1L, Map.of("bad name", "v"),
+        assertCode(() -> draft(TaskDraft.scheduled("t", Channel.SMS, 1L, Map.of("bad name", "v"),
                 2L, null, true, null, null, null, null)), ReachErrorCode.TASK_CONFIG_INVALID);
 
         ReachTask task = draft(draftWith("SCHEDULED", true, NOW.plusSeconds(999), null, null));
@@ -54,13 +54,15 @@ class ReachTaskTest {
         assertCode(() -> scheduled.change(draftWith("SCHEDULED", true, null, null, null), NOW),
                 ReachErrorCode.TASK_STATUS_INVALID);
         assertCode(scheduled::requireDeletable, ReachErrorCode.TASK_STATUS_INVALID);
-        assertCode(() -> scheduled.pause(NOW), ReachErrorCode.TASK_STATUS_INVALID);
+        assertThat(scheduled.pause(NOW).resume(false, NOW).getStatus()).as("P1: paused before it started")
+                .isEqualTo(TaskStatus.SCHEDULED);
         assertThat(scheduled.cancel(NOW).getStatus()).isEqualTo(TaskStatus.CANCELLED);
+        assertCode(() -> scheduled.activate(null, NOW), ReachErrorCode.TASK_STATUS_INVALID);
 
         ReachTask running = scheduled.start(NOW);
         ReachTask paused = running.pause(NOW);
         assertCode(() -> paused.complete(NOW), ReachErrorCode.TASK_STATUS_INVALID);
-        assertThat(paused.resume(NOW).getStatus()).isEqualTo(TaskStatus.RUNNING);
+        assertThat(paused.resume(true, NOW).getStatus()).isEqualTo(TaskStatus.RUNNING);
         assertThat(paused.cancel(NOW).getFinishedAt()).isEqualTo(NOW);
         assertThat(paused.fail(NOW).getStatus()).isEqualTo(TaskStatus.FAILED);
         ReachTask completed = running.complete(NOW);
@@ -71,10 +73,42 @@ class ReachTaskTest {
         assertThat(sendNow.getScheduleAt()).as("due right away").isEqualTo(NOW);
     }
 
+    @Test
+    void eventTasksNeedATriggerAndFollowTheirOwnStates() {
+        assertCode(() -> draft(eventDraft(null, null, null)), ReachErrorCode.TASK_CONFIG_INVALID);
+        assertCode(() -> draft(eventDraft(TriggerType.CART_ABANDONED, 5, null)), ReachErrorCode.TASK_CONFIG_INVALID);
+        assertCode(() -> draft(eventDraft(TriggerType.CART_ABANDONED, 30, 200)), ReachErrorCode.TASK_CONFIG_INVALID);
+        ReachTask cart = draft(eventDraft(TriggerType.CART_ABANDONED, null, null));
+        assertThat(cart.getDelayMinutes()).isEqualTo(30);
+        assertThat(cart.cooldown()).isEqualTo(Duration.ofHours(24));
+        assertThat(cart.getAudienceId()).as("event tasks may have no audience").isNull();
+        assertCode(() -> cart.schedule(STATIC, NOW), ReachErrorCode.TASK_STATUS_INVALID);
+
+        ReachTask active = cart.activate(null, NOW);
+        assertThat(active.acceptsEventAt(NOW)).isTrue();
+        ReachTask paused = active.pause(NOW);
+        assertThat(paused.acceptsEventAt(NOW)).isFalse();
+        assertThat(paused.resume(false, NOW).getStatus()).isEqualTo(TaskStatus.ACTIVE);
+        assertThat(paused.end(NOW).getStatus()).isEqualTo(TaskStatus.ENDED);
+
+        ReachTask windowed = draft(new TaskDraft("w", TaskType.EVENT, Channel.IN_APP, 1L, Map.of(), null, null,
+                false, null, null, null, null, TriggerType.COUPON_EXPIRING, null, 9L, 48, NOW.plusSeconds(60),
+                NOW.plusSeconds(3600))).activate(null, NOW);
+        assertThat(windowed.getTriggerCampaignId()).isEqualTo(9L);
+        assertThat(windowed.acceptsEventAt(NOW)).as("before activeFrom").isFalse();
+        assertThat(windowed.acceptsEventAt(NOW.plusSeconds(120))).isTrue();
+        assertThat(windowed.acceptsEventAt(NOW.plusSeconds(3600))).as("activeTo is exclusive").isFalse();
+    }
+
+    private static TaskDraft eventDraft(TriggerType trigger, Integer delay, Integer cooldown) {
+        return new TaskDraft("加購提醒", TaskType.EVENT, Channel.APP_PUSH, 1L, Map.of(), null, null, false, null, null,
+                null, null, trigger, delay, null, cooldown, null, null);
+    }
+
     private static TaskDraft draftWith(String type, boolean sendNow, Instant scheduleAt, Integer ttl,
                                        ConversionGoal goal) {
         return new TaskDraft("雙 11", TaskType.valueOf(type), Channel.APP_PUSH, 1L, Map.of("campaignName", "x"), 2L,
-                scheduleAt, sendNow, null, ttl, goal, null);
+                scheduleAt, sendNow, null, ttl, goal, null, null, null, null, null, null, null);
     }
 
     private static ReachTask draft(TaskDraft draft) {

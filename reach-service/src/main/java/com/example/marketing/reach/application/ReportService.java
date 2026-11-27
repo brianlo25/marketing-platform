@@ -35,15 +35,21 @@ public class ReportService {
     private final TaskRepository tasks;
     private final ExecutionRepository executions;
     private final MessageRepository messages;
+    private final com.example.marketing.reach.domain.message.ConversionRepository conversions;
     private final ReachRecordSearch search;
+    private final com.example.marketing.reach.domain.port.ReachRecordSummary summaries;
     private final ReachCaches caches;
     private final ObjectMapper objectMapper;
     private final MeterRegistry meterRegistry;
     private final Clock clock;
 
     public ReportService(TaskRepository tasks, ExecutionRepository executions, MessageRepository messages,
-                         ReachRecordSearch search, ReachCaches caches, ObjectMapper objectMapper,
-                         MeterRegistry meterRegistry, Clock clock) {
+                         com.example.marketing.reach.domain.message.ConversionRepository conversions,
+                         ReachRecordSearch search,
+                         com.example.marketing.reach.domain.port.ReachRecordSummary summaries, ReachCaches caches,
+                         ObjectMapper objectMapper, MeterRegistry meterRegistry, Clock clock) {
+        this.summaries = summaries;
+        this.conversions = conversions;
         this.tasks = tasks;
         this.executions = executions;
         this.messages = messages;
@@ -67,7 +73,8 @@ public class ReportService {
 
     TaskReport compute(long taskId) {
         int target = executions.findByTaskId(taskId).map(Execution::getTargetCount).orElse(0);
-        return TaskReport.of(taskId, target, messages.countByTask(taskId), 0, BigDecimal.ZERO,
+        com.example.marketing.reach.domain.message.ConversionRepository.Totals totals = conversions.totals(taskId);
+        return TaskReport.of(taskId, target, messages.countByTask(taskId), totals.conversions(), totals.amount(),
                 clock.instant().truncatedTo(ChronoUnit.MILLIS));
     }
 
@@ -90,6 +97,25 @@ public class ReportService {
                     query.taskId(), query.status(), query.skipReason(), query.userId(), cursor,
                     Math.max(1, Math.min(query.size(), ReachRecordSearch.MAX_SIZE)));
             return new CursorPage<>(page.items().stream().map(ReachRecord::of).toList(), page.nextCursor());
+        }
+    }
+
+    /**
+     * Outcome summary (PRD RCH-028): Elasticsearch aggregations; MySQL for one task when ES is unavailable.
+     */
+    public java.util.List<com.example.marketing.reach.domain.port.ReachRecordSummary.Row> summary(
+            com.example.marketing.reach.domain.port.ReachRecordSummary.Query query) {
+        try {
+            return summaries.summarize(query);
+        } catch (ReachRecordSearch.SearchUnavailableException e) {
+            meterRegistry.counter("mkt_es_fallback_total", "index", "mkt_reach_record", "operation", "summary")
+                    .increment();
+            if (query.taskId() == null) {
+                throw new BizException(ReachErrorCode.DEPENDENCY_UNAVAILABLE,
+                        "A summary without a task needs Elasticsearch; retry later");
+            }
+            log.warn("Record summary falls back to MySQL: {}", e.getMessage());
+            return messages.summary(query.taskId(), query.channel(), query.groupBy());
         }
     }
 

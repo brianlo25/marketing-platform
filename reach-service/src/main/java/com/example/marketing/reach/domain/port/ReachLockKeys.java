@@ -9,5 +9,7 @@ public interface ReachLockKeys {
 
     String retryCompensation();
 
+    String deferredCompensation();
+
     String execution(long executionId);
 }

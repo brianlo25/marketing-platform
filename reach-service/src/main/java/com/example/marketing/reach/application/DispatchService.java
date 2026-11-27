@@ -51,6 +51,8 @@ public class DispatchService {
     private final MessageRepository messages;
     private final ContactDirectory contacts;
     private final ChannelRateLimiter rateLimiter;
+    private final com.example.marketing.reach.domain.port.FrequencyLimiter frequency;
+    private final com.example.marketing.reach.domain.message.SubscriptionRepository subscriptions;
     private final SendService sendService;
     private final ReachOutbox outbox;
     private final IdGenerator idGenerator;
@@ -59,8 +61,12 @@ public class DispatchService {
 
     public DispatchService(TaskRepository tasks, TemplateRepository templates, ExecutionRepository executions,
                            MessageRepository messages, ContactDirectory contacts, ChannelRateLimiter rateLimiter,
+                           com.example.marketing.reach.domain.port.FrequencyLimiter frequency,
+                           com.example.marketing.reach.domain.message.SubscriptionRepository subscriptions,
                            SendService sendService, ReachOutbox outbox, IdGenerator idGenerator,
                            TransactionTemplate tx, Clock clock) {
+        this.frequency = frequency;
+        this.subscriptions = subscriptions;
         this.tasks = tasks;
         this.templates = templates;
         this.executions = executions;
@@ -101,7 +107,12 @@ public class DispatchService {
         boolean needsContacts = task.getChannel().external()
                 || template.getVariables().contains(MessageVariables.NICKNAME);
         Map<Long, Contact> contactsById = needsContacts ? contacts.contacts(userIds) : Map.of();
-        List<ReachMessage> built = build(task, template, executionId, userIds, contactsById);
+        java.util.Set<Long> unsubscribed = subscriptions.unsubscribedUsers(userIds, task.getChannel());
+        SendService.SendContext context = sendService.context(unsubscribed);
+        // a redelivered shard creates nothing for users who already have a message (and counts nothing twice)
+        java.util.Set<Long> existing = messages.usersWithMessages(executionId, userIds);
+        List<Long> fresh = userIds.stream().filter(id -> !existing.contains(id)).toList();
+        List<ReachMessage> built = build(task, template, executionId, fresh, contactsById, unsubscribed, context);
         if (!task.getChannel().external()) {
             long delivered = built.stream().filter(m -> m.getStatus() == MessageStatus.DELIVERED).count();
             if (delivered > 0 && !rateLimiter.tryAcquire(task.getChannel(), (int) delivered, IN_APP_RATE_WAIT)) {
@@ -127,7 +138,7 @@ public class DispatchService {
                 }
                 ReachMessage message = pending.get(i);
                 Contact contact = contactsById.get(message.getUserId());
-                sendService.send(message, contact == null ? null : contact.recipient(task.getChannel()), false);
+                sendService.send(message, contact, task.getQuietPolicy(), false, context);
             }
         }
         finish(executionId, shardNo, userIds);
@@ -135,7 +146,8 @@ public class DispatchService {
     }
 
     private List<ReachMessage> build(ReachTask task, MessageTemplate template, long executionId,
-                                     List<Long> userIds, Map<Long, Contact> contactsById) {
+                                     List<Long> userIds, Map<Long, Contact> contactsById,
+                                     java.util.Set<Long> unsubscribed, SendService.SendContext context) {
         Instant now = now();
         Instant planSendAt = task.getScheduleAt() == null ? now : task.getScheduleAt();
         Instant expireAt = task.expireAt(planSendAt);
@@ -152,6 +164,10 @@ public class DispatchService {
                 built.add(message.status(MessageStatus.SKIPPED).skipReason(SkipReason.EXPIRED).build());
                 continue;
             }
+            if (!task.getChannel().external() && unsubscribed.contains(userId)) {
+                built.add(message.status(MessageStatus.SKIPPED).skipReason(SkipReason.UNSUBSCRIBED).build());
+                continue;
+            }
             if (task.getChannel().external() && (contact == null || contact.recipient(task.getChannel()) == null)) {
                 built.add(message.status(MessageStatus.SKIPPED).skipReason(SkipReason.NO_CONTACT).build());
                 continue;
@@ -165,8 +181,16 @@ public class DispatchService {
             } else if (task.getChannel().external()) {
                 built.add(message.status(MessageStatus.PENDING).build());
             } else {
-                // in-app: the platform inbox is the channel, written = delivered (design README C4)
-                built.add(message.status(MessageStatus.DELIVERED).sentAt(now).deliveredAt(now).build());
+                // in-app: the platform inbox is the channel, written = delivered (design README C4); its own daily
+                // cap, outside the global one (PRD 6.12)
+                java.time.LocalDate bizDate = com.example.marketing.common.time.BusinessClock.bizDate(now);
+                if (frequency.acquire(userId, task.getChannel(), bizDate, context.cap())
+                        != com.example.marketing.reach.domain.port.FrequencyLimiter.Result.OK) {
+                    built.add(message.status(MessageStatus.SKIPPED).skipReason(SkipReason.FREQ_CAPPED).build());
+                } else {
+                    built.add(message.status(MessageStatus.DELIVERED).sentAt(now).deliveredAt(now)
+                            .freqCounted(true).freqBizDate(bizDate).build());
+                }
             }
         }
         return built;

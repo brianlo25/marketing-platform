@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.campaign.infrastructure.persistence.RedemptionMapper">
+
+    <insert id="insert">
+        INSERT INTO coupon_redemption (id, order_id, user_id, order_amount, coupon_ids, result, fail_reason,
+                                       created_at)
+        VALUES (#{id}, #{orderId}, #{userId}, #{orderAmount}, #{couponIds}, #{result}, #{failReason}, #{at})
+    </insert>
+
+    <select id="resultOf" resultType="string">
+        SELECT result FROM coupon_redemption WHERE order_id = #{orderId}
+    </select>
+</mapper>

@@ -53,6 +53,7 @@ public class TaskService {
     private final AudienceGateway audience;
     private final CampaignGateway campaigns;
     private final ReachOutbox outbox;
+    private final EventTriggerService events;
     private final IdGenerator idGenerator;
     private final AuditLogWriter auditLog;
     private final TransactionTemplate tx;
@@ -60,8 +61,9 @@ public class TaskService {
 
     public TaskService(TaskRepository tasks, TemplateRepository templates, ExecutionRepository executions,
                        MessageRepository messages, AudienceGateway audience, CampaignGateway campaigns,
-                       ReachOutbox outbox, IdGenerator idGenerator, AuditLogWriter auditLog, TransactionTemplate tx,
-                       Clock clock) {
+                       ReachOutbox outbox, @org.springframework.context.annotation.Lazy EventTriggerService events,
+                       IdGenerator idGenerator, AuditLogWriter auditLog, TransactionTemplate tx, Clock clock) {
+        this.events = events;
         this.tasks = tasks;
         this.templates = templates;
         this.executions = executions;
@@ -111,7 +113,7 @@ public class TaskService {
      */
     public ReachTask schedule(AdminPrincipal admin, long id) {
         ReachTask current = get(id);
-        if (current.getStatus() != TaskStatus.DRAFT) {
+        if (current.event() || current.getStatus() != TaskStatus.DRAFT) {
             // fail before locking the audience remotely
             throw new BizException(ReachErrorCode.TASK_STATUS_INVALID,
                     "Cannot schedule a task in status " + current.getStatus());
@@ -123,12 +125,60 @@ public class TaskService {
         return get(id);
     }
 
+    /**
+     * Event task: DRAFT → ACTIVE, locking the audience filter if the task has one (PRD RCH-015).
+     */
+    public ReachTask activate(AdminPrincipal admin, long id) {
+        ReachTask current = get(id);
+        if (!current.event() || current.getStatus() != TaskStatus.DRAFT) {
+            throw new BizException(ReachErrorCode.TASK_STATUS_INVALID, "Only event drafts can be activated");
+        }
+        requireTemplate(current);
+        AudienceLock lock = current.getAudienceId() == null ? null : audience.lock(current.getAudienceId(), id);
+        save(admin, current, current.activate(lock, now()), "REACH_TASK_ACTIVATE");
+        events.evictActiveTasks();
+        return get(id);
+    }
+
+    public ReachTask end(AdminPrincipal admin, long id) {
+        ReachTask ended = transition(admin, id, t -> t.end(now()), "REACH_TASK_END");
+        events.evictActiveTasks();
+        if (ended.getAudienceType() != null) {
+            audience.release(ended.getAudienceId(), id);
+        }
+        return ended;
+    }
+
     public ReachTask pause(AdminPrincipal admin, long id) {
-        return transition(admin, id, t -> t.pause(now()), "REACH_TASK_PAUSE");
+        ReachTask paused = transition(admin, id, t -> t.pause(now()), "REACH_TASK_PAUSE");
+        events.evictActiveTasks();
+        return paused;
     }
 
     public ReachTask resume(AdminPrincipal admin, long id) {
-        return transition(admin, id, t -> t.resume(now()), "REACH_TASK_RESUME");
+        boolean started = executions.findByTaskId(id).isPresent();
+        ReachTask resumed = transition(admin, id, t -> t.resume(started, now()), "REACH_TASK_RESUME");
+        events.evictActiveTasks();
+        return resumed;
+    }
+
+    /**
+     * The goal campaign went offline: pause its tasks that have not finished (PRD RCH-021). Repeatable: tasks
+     * already paused are left alone.
+     *
+     * @return tasks paused
+     */
+    public int pauseForCampaign(long campaignId) {
+        int paused = 0;
+        for (ReachTask task : tasks.findByGoalCampaign(campaignId)) {
+            if (tasks.update(task.pause(now()), task.getVersion())) {
+                paused++;
+            }
+        }
+        if (paused > 0) {
+            events.evictActiveTasks();
+        }
+        return paused;
     }
 
     /**

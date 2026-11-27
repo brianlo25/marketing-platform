@@ -27,6 +27,26 @@ public final class RedisKeys {
         return PREFIX + "channel-limiter:" + channel.name();
     }
 
+    /** HASH daily frequency counts ({@code TOTAL} and per channel), TTL 48 hours (PRD 6.12). */
+    public static String frequency(long userId, String yyyyMMdd) {
+        return PREFIX + "freq:" + userId + ":" + yyyyMMdd;
+    }
+
+    /** STRING event-task cooldown, TTL = cooldown (PRD 6.14 rule 2). */
+    public static String cooldown(long taskId, long userId) {
+        return PREFIX + "cooldown:" + taskId + ":" + userId;
+    }
+
+    /** STRING pending cart check, TTL = delay + 10 minutes (PRD 6.16.3). */
+    public static String cartPending(long taskId, long userId) {
+        return PREFIX + "cart-pending:" + taskId + ":" + userId;
+    }
+
+    /** STRING last paid time (epoch ms), TTL 25 hours. */
+    public static String lastPaid(long userId) {
+        return PREFIX + "last-paid:" + userId;
+    }
+
     /** Redisson lock of a scheduled job. */
     public static String jobLock(String jobName) {
         return PREFIX + "lock:" + jobName;

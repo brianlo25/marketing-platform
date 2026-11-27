@@ -15,9 +15,29 @@
 | M2 參與、扣庫存、冪等、防刷、落庫、對帳、發獎 | ✅ 完成（不涉及 ES） |
 | M3 人群 | ✅ 已補 `mkt_user_profile`、同步、規則樹轉 ES query、ES 預估與快照、重建 |
 | M4 觸達基礎＋`mkt_reach_record` | ✅ 完成 |
-| M5–M8 | 未開始 |
+| M5 進階觸達＋成效彙總（ES aggregation） | ✅ 完成 |
+| M6–M8 | 未開始 |
 
 ## 已完成
+
+### M5 進階觸達（2026-11-28）
+
+- **事件觸發任務**（RCH-015、016、6.16）：EVENT 任務 DRAFT → ACTIVE ⇄ PAUSED → ENDED（啟用時鎖定人群過濾、結束時釋放）；觸發類型 `CART_ABANDONED`（延遲 10～1,440 分鐘，預設 30）、`COUPON_EXPIRING`（可限定活動）、`USER_REGISTERED`（P1）；冷卻期 1～168 小時（預設 24）、有效期間 `activeFrom`／`activeTo`。
+  - 加購未結帳：`CART_ADD` 以 Redis `cart-pending` NX 排一個 `CART_CHECK` 定時訊息（已有等待中的檢查就不再排）；到期時若 t0 之後已付款（`last-paid`，取較大值）則不發；dedup key `E:{task}:{user}:{t0 分鐘}`。
+  - 券到期：`MKT_COUPON_EXPIRING` 每張券一則（`E:{task}:{userCouponId}`），訊息有效期不超過券的到期時間。
+  - 處理順序：人群過濾（`/internal/v1/audiences/match`）→ 冷卻期 → 聯絡資訊與變數（事件變數 `skuId`、`couponName`、`expireAt`）→ 共用的發送流程。冷卻期記錄開啟它的事件 dedup key，同一事件的重送或並行副本不會被當成重複。
+- **頻控**（RCH-017、6.12）：Redis HASH＋Lua 原子檢查「通道上限＋全域上限（外部通道）」，站內信自成上限；key 帶業務日、TTL 48 小時；計數成功才送出，最終失敗（通道拒絕、重試用完、送達失敗回執）依 `freq_biz_date` 回補；稽核 API `GET /api/v1/admin/frequency/users/{userId}`。
+- **勿擾時段**（RCH-018、6.13）：可設定時段（可跨午夜）、適用通道與延後抖動；任務的 `quietPolicy`：`DEFER` → `DEFERRED` 並送定時訊息，時段結束後重新檢查（頻控、有效期）再送出；`SKIP` → `SKIPPED(QUIET_HOURS)`；每分鐘補償遺失的延後定時訊息。
+- **訂閱**（RCH-020）：App 端各通道開關；批量與單則發送都檢查，外部通道另看聯絡資訊的行銷同意。
+- **去重**（RCH-012）：分片重送時已建立訊息的用戶不再建立、不再計頻控；事件以 dedup key 一則。
+- **轉換追蹤**（RCH-019、6.17）：72 小時內最後點擊歸因；`ORDER_PAID`（含金額）歸給目標為 ORDER_PAID 的任務，參與（WIN／MISS）歸給目標為該活動的任務；`reach_conversion.uk_type_ref` 讓同一事件只算一次；報表與 `mkt_reach_record` 帶轉換數與金額。
+- **活動下線連動**（RCH-021）：`MKT_CAMPAIGN_STATUS_CHANGED`（OFFLINE）暫停以該活動為目標的未完成任務；SCHEDULED 任務也可暫停（恢復時回到 SCHEDULED）。
+- **成效彙總**（RCH-028）：`GET /api/v1/admin/reach-records/summary`，ES aggregation 依通道（terms）或業務日（date histogram）彙總發送、送達、開啟、點擊、轉換數、金額與比率；ES 不可用時以 MySQL 彙總單一任務。
+- **campaign-service**（CMP-308～310）：每小時掃描 24 小時內到期且未提醒的券送 `MKT_COUPON_EXPIRING`；`ORDER_PAID` 核銷券（`coupon_redemption.uk_order`）並送 `MKT_COUPON_REDEEMED`；活動成效統計 API。
+- **mock-service**（PLT-011）：`POST /mock/v1/orders` 記錄訂單並送出 `ORDER_PAID`（含使用的券）。
+- **測試**：`mvn clean verify` 通過，共 308 個測試、0 失敗（common 55＋16、gateway 2、campaign 88＋38、audience 33＋31、reach 13＋22、mock 10），約 12 分鐘。
+  - 單元：事件任務驗證與狀態機（觸發、延遲、冷卻期、有效期間）、頻控與勿擾設定規則、券核銷規則。
+  - 整合：**頻控併發測試**（50 個併發請求只有上限數成功、全域上限跨通道、站內信自成上限、回補後可再送、key 有 TTL）；三個站內信任務對同一人群，第三個全部 `FREQ_CAPPED`、取消訂閱的用戶 `UNSUBSCRIBED`、重送分片不重複計數；勿擾 DEFER／SKIP 與補償後送出；加購未結帳（已付款不發、人群外 `AUDIENCE_MISMATCH`、冷卻期內 `DUPLICATE`、重送不重複）；券到期每張券一則且變數正確；點擊後下單與參與各轉換一次、未點擊不歸因、報表金額；ES 彙總與 MySQL 彙總一致（通道、業務日、日期範圍）；活動下線暫停任務；券到期掃描與核銷；mock 下單。
 
 ### M4 觸達基礎（2026-11-28）
 
@@ -145,24 +165,24 @@
 
 ## 進行中
 
-- M4 觸達基礎：模板、定時批量任務、分片派發、mock 通道、回執。
+- M6 Gateway：路由、JWT 鑑權、限流。
 
 ## 下一步
 
-1. **M4**：reach-service 模板（變數替換、通道字數限制）、觸達任務與排程（ADR-0003：任務表＋排程掃描＋定時訊息）、執行批次取得人群快照（STATIC 用鎖定快照、DYNAMIC 用 M3 的任務快照 API）、每片 500 人的 `MKT_REACH_DISPATCH`、mock 通道 API 與通道設定、送達回執 `MKT_REACH_RECEIPT`。
+1. **M6**：Gateway 路由（含 `/api/v1/admin/es/{service}/**`、DLQ）、JWT 鑑權（管理端與用戶端分開，ADR-0006）、限流；mock 發放開發用 token。
+2. **M7**：Prometheus 指標與 traceId、K8s manifests（含 ES）、壓測腳本（10 萬人站內信）。
+3. **M8**：README 與完整 demo 腳本。
 
 ## 已知問題
 
 - **本機 TLS**：這台機器的 JVM 無法驗證 Maven Central 的憑證（疑似防毒或代理程式攔截），以 `MAVEN_OPTS=-Djavax.net.ssl.trustStoreType=Windows-ROOT` 執行 Maven；本機設定，不寫進 repo。
 - **本機 port 衝突**：原生 `redis-server` 佔用 `127.0.0.1:6379`，本機 `deploy/.env` 把 compose 的 Redis 改到 16379。
 - **本機 Docker 磁碟 I/O 很慢**：compose 的 MySQL 初始化約 4–5 分鐘；測試容器用 tmpfs，不受影響。
-- **新客的「沒有已付款訂單」**：audience 已會依 `ORDER_PAID` 累加 `total_order_count`（M3），但 mock 的下單 API 在 M5 才有，所以目前實際上只看註冊 30 天內。
 - **行為資料保留 90 天**（PRD AUD-003）：90 天前的 `user_behavior_daily` 清除排程屬 P2，尚未實作；規則視窗最多 90 天，所以不影響判斷結果，只影響資料量。
 - **快照計算目前單執行緒逐頁**：2 萬人約 2 秒（推估 10 萬人約 10 秒、200 萬人約 4 分鐘，符合 PRD 7.1）；正式的 10 萬人量測在 M7 壓測腳本。
 - **全量同步不回補訂單數**：mock 的用戶清單沒有訂單資料，`total_order_count` 只來自 `ORDER_PAID` 事件。
 - **延後結束時間後 Redis 更新失敗**：DB 已更新但 Redis `meta.endAt` 仍為舊值時，參與會在舊時間停止（只會提早、不會延後）；需由 ADMIN 執行手動預熱（`/preheat`）修正。之後可讓生命週期排程一併同步 `endAt`。
 - **本地交易結果不明的極端情況**：Lua 逾時但其實稍後執行成功時，用戶會看到「系統忙碌」而參與仍落庫（ADR-0002 實作補充）。
-- 活動成效統計（CMP-310）、券到期提醒（CMP-308）、核銷（CMP-309）在 M5。
 - `RocketMqContainer` 讓 broker 宣告 Docker 主機位址；遠端 Docker（非本機）時 `mqadmin` 從容器內連回該位址可能失敗，CI 若使用遠端 Docker 需調整。
 - Spring Cloud Kubernetes 尚未加入：本機以 `spring.cloud.discovery.client.simple.instances` 指定位址（campaign → audience：`MKT_AUDIENCE_URL`；audience → mock：`MKT_MOCK_URL`），K8s 服務發現在 M7。
 - mock-service 採用簡化的套件結構（模擬元件，不套用四層架構）。
@@ -171,4 +191,6 @@
 - **mock 通道的 QPS 計數在記憶體**：mock-service 為單一副本，所以以每秒固定視窗計數；`records` 只支援 `messageId` 篩選（通道請求不含 userId）。
 - **批量觸達 10 萬人量測**：整合測試以 1 萬人站內信驗證（約 10 秒，推估 10 萬人約 100 秒，PRD 本機目標 5 分鐘）；10 萬人的實測放在 M7 壓測腳本。
 - **暫停中的重試**：暫停期間到期的重試會留在 PENDING，由每分鐘的補償任務在任務恢復後送出（最多延遲約 3 分鐘）。
-- **頻控、勿擾、事件觸發、轉換**在 M5；目前任務的 `quietPolicy` 只會儲存。
+- **事件任務的啟用任務快取**：各副本快取 ACTIVE 事件任務 10 秒，其他副本的狀態變更最多延遲 10 秒生效（暫停後最多 10 秒內其他副本仍可能觸發券到期或註冊訊息；加購檢查到期時會重新讀取任務狀態）。
+- **頻控與實際送出不是同一個交易**：計數成功後若程序崩潰、訊息未送出，該次計數不會回補（偏向少送，不會超發）。
+- **USER_REGISTERED 歡迎訊息**（P1）已實作但只有基本驗證，沒有獨立的整合測試。

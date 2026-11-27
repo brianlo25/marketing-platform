@@ -2,6 +2,7 @@ package com.example.marketing.campaign.interfaces.web.admin;
 
 import com.example.marketing.campaign.application.CampaignCommandService;
 import com.example.marketing.campaign.application.CampaignQueryService;
+import com.example.marketing.campaign.application.CampaignStatsService;
 import com.example.marketing.campaign.application.CampaignQueryService.CampaignDetail;
 import com.example.marketing.campaign.domain.model.Campaign;
 import com.example.marketing.campaign.domain.model.CampaignStatus;
@@ -56,9 +57,12 @@ public class AdminCampaignController {
     private final CampaignQueryService queries;
     private final CampaignDtoMapper mapper;
     private final AdminIdempotency idempotency;
+    private final CampaignStatsService stats;
 
     public AdminCampaignController(CampaignCommandService commands, CampaignQueryService queries,
-                                   CampaignDtoMapper mapper, AdminIdempotency idempotency) {
+                                   CampaignDtoMapper mapper, AdminIdempotency idempotency,
+                                   CampaignStatsService stats) {
+        this.stats = stats;
         this.commands = commands;
         this.queries = queries;
         this.mapper = mapper;
@@ -156,6 +160,12 @@ public class AdminCampaignController {
     public ApiResponse<CampaignStatusResponse> offline(AdminPrincipal admin, @PathVariable long id,
                                                        @Valid @RequestBody ReasonRequest request) {
         return ApiResponse.ok(mapper.toStatusResponse(commands.offline(admin, id, request.reason())));
+    }
+
+    @Operation(summary = "Campaign results (PRD CMP-310)")
+    @GetMapping("/{id}/stats")
+    public ApiResponse<CampaignStatsService.Stats> stats(@PathVariable long id) {
+        return ApiResponse.ok(stats.stats(id));
     }
 
     @Operation(summary = "Re-run the preheat (PUBLISHED / RUNNING)")

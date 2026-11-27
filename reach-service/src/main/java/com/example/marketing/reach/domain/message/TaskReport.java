@@ -57,7 +57,7 @@ public record TaskReport(Long taskId, int targetCount, long dispatched, long pen
                 clicked, skipped, conversions, conversionAmount, rates, asOf);
     }
 
-    static BigDecimal rate(long numerator, long denominator) {
+    public static BigDecimal rate(long numerator, long denominator) {
         if (denominator == 0) {
             return BigDecimal.ZERO.setScale(SCALE);
         }

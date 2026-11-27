@@ -66,6 +66,29 @@ public class RetryService {
         if (message == null || message.getStatus() != MessageStatus.PENDING) {
             return;
         }
+        resend(message);
+    }
+
+    /**
+     * Quiet hours are over: DEFERRED → PENDING, then the usual checks again (PRD 6.13 rule 4).
+     */
+    public void deferred(long messageId) {
+        ReachMessage message = messages.findById(messageId).orElse(null);
+        if (message == null || message.getStatus() != MessageStatus.DEFERRED) {
+            return;
+        }
+        if (message.getDeferredUntil() != null && message.getDeferredUntil().isAfter(now())) {
+            // delivered early (clock skew): the compensation job brings it back later
+            return;
+        }
+        if (!messages.resumeDeferred(messageId, now())) {
+            return;
+        }
+        resend(messages.findById(messageId).orElseThrow());
+    }
+
+    private void resend(ReachMessage message) {
+        long messageId = message.getId();
         TaskStatus status = tasks.findStatus(message.getTaskId()).orElse(TaskStatus.CANCELLED);
         if (status == TaskStatus.PAUSED) {
             return;
@@ -78,9 +101,34 @@ public class RetryService {
             });
             return;
         }
-        Map<Long, Contact> found = contacts.contacts(List.of(message.getUserId()));
-        Contact contact = found.get(message.getUserId());
-        sendService.send(message, contact == null ? null : contact.recipient(message.getChannel()), true);
+        Map<Long, Contact> found = message.getChannel().external()
+                ? contacts.contacts(List.of(message.getUserId())) : Map.of();
+        com.example.marketing.reach.domain.task.QuietPolicy policy = tasks.findById(message.getTaskId())
+                .map(com.example.marketing.reach.domain.task.ReachTask::getQuietPolicy)
+                .orElse(com.example.marketing.reach.domain.task.QuietPolicy.DEFER);
+        sendService.send(message, found.get(message.getUserId()), policy, true);
+    }
+
+    /**
+     * Resends the timers of deferrals overdue by more than {@link #GRACE} (ADR-0003).
+     *
+     * @return timers resent
+     */
+    public int compensateDeferred() {
+        int[] resent = {0};
+        jobLock.runExclusive(lockKeys.deferredCompensation(), () -> {
+            Instant now = now();
+            for (ReachMessage message : messages.findOverdueDeferred(now.minus(GRACE), BATCH)) {
+                try {
+                    messaging.deferredSend(message.getId(), now);
+                    resent[0]++;
+                } catch (RuntimeException e) {
+                    log.warn("Cannot resend deferral timer of message {}: {}", message.getId(), e.toString());
+                    return;
+                }
+            }
+        });
+        return resent[0];
     }
 
     /**

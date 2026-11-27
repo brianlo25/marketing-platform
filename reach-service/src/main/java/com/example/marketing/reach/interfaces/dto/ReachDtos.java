@@ -54,10 +54,28 @@ public final class ReachDtos {
     public record GoalRequest(@NotNull ConversionGoal type, Long campaignId) {
     }
 
+    /**
+     * @param delayMinutes CART_ABANDONED wait (10–1,440, default 30)
+     * @param campaignId   COUPON_EXPIRING: only coupons of this campaign
+     */
+    public record TriggerRequest(@NotNull com.example.marketing.reach.domain.task.TriggerType type,
+                                 Integer delayMinutes, Long campaignId) {
+    }
+
+    /**
+     * Scheduled tasks use {@code audienceId}, {@code scheduleAt}, {@code sendNow}; event tasks use
+     * {@code trigger}, {@code cooldownHours}, {@code activeFrom} / {@code activeTo} and an optional audience filter.
+     */
     public record TaskRequest(@NotBlank @Size(max = 100) String name, @NotNull TaskType taskType,
                               @NotNull Channel channel, @NotNull Long templateId, Map<String, String> params,
                               Long audienceId, Instant scheduleAt, boolean sendNow, QuietPolicy quietPolicy,
-                              Integer messageTtlMinutes, @Valid GoalRequest conversionGoal) {
+                              Integer messageTtlMinutes, @Valid GoalRequest conversionGoal,
+                              @Valid TriggerRequest trigger, Integer cooldownHours, Instant activeFrom,
+                              Instant activeTo) {
+    }
+
+    public record TriggerResponse(com.example.marketing.reach.domain.task.TriggerType type, Integer delayMinutes,
+                                  Long campaignId) {
     }
 
     public record TaskUpdateRequest(@NotNull Integer version, @NotNull @Valid TaskRequest task) {
@@ -70,8 +88,19 @@ public final class ReachDtos {
                                Map<String, String> params, TaskStatus status, Long audienceId, String audienceType,
                                Integer audienceVersion, Long audienceSnapshotId, boolean sendNow, Instant scheduleAt,
                                QuietPolicy quietPolicy, int messageTtlMinutes, GoalResponse conversionGoal,
+                               TriggerResponse trigger, Integer cooldownHours, Instant activeFrom, Instant activeTo,
                                String createdBy, Instant finishedAt, Instant createdAt, Instant updatedAt,
                                int version) {
+    }
+
+    public record FrequencyCapRequest(@NotNull Integer global, @NotNull Map<Channel, Integer> channels) {
+    }
+
+    public record QuietHoursRequest(@NotBlank String start, @NotBlank String end, java.util.Set<Channel> channels,
+                                    int deferJitterMinutes) {
+    }
+
+    public record SubscriptionRequest(@NotNull Boolean subscribed) {
     }
 
     public record ProgressResponse(Long executionId, ExecutionStatus status, Long snapshotId, int targetCount,

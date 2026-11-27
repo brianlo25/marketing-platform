@@ -44,6 +44,10 @@ spring:
           audienceSnapshotClient:
             connect-timeout: 1000
             read-timeout: 3000
+          audienceMatchClient:
+            # event-task audience filter: an event can wait, so a little more than eligibility
+            connect-timeout: 300
+            read-timeout: 1000
           campaignInternalClient:
             connect-timeout: 1000
             read-timeout: 2000

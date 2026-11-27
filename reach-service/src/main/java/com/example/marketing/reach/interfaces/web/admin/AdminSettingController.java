@@ -30,6 +30,35 @@ public class AdminSettingController {
         this.settings = settings;
     }
 
+    @GetMapping("/frequency-cap")
+    public ApiResponse<com.example.marketing.reach.domain.setting.FrequencyCap> frequencyCap() {
+        return ApiResponse.ok(settings.frequencyCap());
+    }
+
+    @Operation(summary = "Daily caps per user", description = "global covers APP_PUSH + SMS + EMAIL; IN_APP has "
+            + "its own cap. A channel cap cannot exceed the global cap (30030).")
+    @PutMapping("/frequency-cap")
+    public ApiResponse<com.example.marketing.reach.domain.setting.FrequencyCap> updateFrequencyCap(
+            AdminPrincipal admin, @jakarta.validation.Valid @RequestBody
+            com.example.marketing.reach.interfaces.dto.ReachDtos.FrequencyCapRequest request) {
+        return ApiResponse.ok(settings.updateFrequencyCap(admin,
+                new com.example.marketing.reach.domain.setting.FrequencyCap(request.global(), request.channels())));
+    }
+
+    @GetMapping("/quiet-hours")
+    public ApiResponse<com.example.marketing.reach.domain.setting.QuietHours> quietHours() {
+        return ApiResponse.ok(settings.quietHours());
+    }
+
+    @Operation(summary = "Quiet hours (Asia/Taipei, HH:mm)", description = "A start after the end wraps midnight.")
+    @PutMapping("/quiet-hours")
+    public ApiResponse<com.example.marketing.reach.domain.setting.QuietHours> updateQuietHours(
+            AdminPrincipal admin, @jakarta.validation.Valid @RequestBody
+            com.example.marketing.reach.interfaces.dto.ReachDtos.QuietHoursRequest request) {
+        return ApiResponse.ok(settings.updateQuietHours(admin, com.example.marketing.reach.domain.setting.QuietHours
+                .of(request.start(), request.end(), request.channels(), request.deferJitterMinutes())));
+    }
+
     @GetMapping("/channel-rate-limit")
     public ApiResponse<Map<Channel, Integer>> channelRateLimit() {
         return ApiResponse.ok(settings.channelRateLimits().rates());

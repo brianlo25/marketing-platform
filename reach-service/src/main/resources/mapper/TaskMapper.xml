@@ -5,15 +5,30 @@
     <sql id="columns">
         id, name, task_type, channel, template_id, params, status, audience_id, audience_type, audience_version,
         audience_snapshot_id, send_now, schedule_at, quiet_policy, message_ttl_minutes, conversion_goal,
-        goal_campaign_id, created_by, finished_at, created_at, updated_at, version
+        goal_campaign_id, trigger_type, cooldown_hours, active_from, active_to, created_by, finished_at,
+        created_at, updated_at, version
     </sql>
 
+    <!-- trigger_config JSON: {delayMinutes, campaignId}; JSON null becomes SQL NULL -->
+    <sql id="selectColumns">
+        <include refid="columns"/>,
+        CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(trigger_config, '$.delayMinutes')), 'null') AS SIGNED) AS delay_minutes,
+        CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(trigger_config, '$.campaignId')), 'null') AS SIGNED)
+            AS trigger_campaign_id
+    </sql>
+
+
     <insert id="insert">
-        INSERT INTO reach_task (<include refid="columns"/>, deleted)
+        INSERT INTO reach_task (<include refid="columns"/>, trigger_config, deleted)
         VALUES (#{id}, #{name}, #{taskType}, #{channel}, #{templateId}, #{params}, #{status}, #{audienceId},
                 #{audienceType}, #{audienceVersion}, #{audienceSnapshotId}, #{sendNow}, #{scheduleAt},
-                #{quietPolicy}, #{messageTtlMinutes}, #{conversionGoal}, #{goalCampaignId}, #{createdBy},
-                #{finishedAt}, #{createdAt}, #{updatedAt}, 0, 0)
+                #{quietPolicy}, #{messageTtlMinutes}, #{conversionGoal}, #{goalCampaignId}, #{triggerType},
+                #{cooldownHours}, #{activeFrom}, #{activeTo}, #{createdBy}, #{finishedAt}, #{createdAt},
+                #{updatedAt}, 0,
+                <choose>
+                    <when test="triggerType != null">JSON_OBJECT('delayMinutes', #{delayMinutes}, 'campaignId', #{triggerCampaignId})</when>
+                    <otherwise>NULL</otherwise>
+                </choose>, 0)
     </insert>
 
     <update id="update">
@@ -23,7 +38,13 @@
             audience_version = #{t.audienceVersion}, audience_snapshot_id = #{t.audienceSnapshotId},
             send_now = #{t.sendNow}, schedule_at = #{t.scheduleAt}, quiet_policy = #{t.quietPolicy},
             message_ttl_minutes = #{t.messageTtlMinutes}, conversion_goal = #{t.conversionGoal},
-            goal_campaign_id = #{t.goalCampaignId}, finished_at = #{t.finishedAt}, updated_at = #{t.updatedAt},
+            goal_campaign_id = #{t.goalCampaignId}, trigger_type = #{t.triggerType},
+            trigger_config = <choose>
+                <when test="t.triggerType != null">JSON_OBJECT('delayMinutes', #{t.delayMinutes}, 'campaignId', #{t.triggerCampaignId})</when>
+                <otherwise>NULL</otherwise>
+            </choose>,
+            cooldown_hours = #{t.cooldownHours}, active_from = #{t.activeFrom}, active_to = #{t.activeTo},
+            finished_at = #{t.finishedAt}, updated_at = #{t.updatedAt},
             version = version + 1
         WHERE id = #{t.id} AND version = #{expectedVersion} AND deleted = 0
     </update>
@@ -34,7 +55,7 @@
     </update>
 
     <select id="findById" resultType="com.example.marketing.reach.infrastructure.persistence.TaskPO">
-        SELECT <include refid="columns"/> FROM reach_task WHERE id = #{id} AND deleted = 0
+        SELECT <include refid="selectColumns"/> FROM reach_task WHERE id = #{id} AND deleted = 0
     </select>
 
     <select id="findStatus" resultType="com.example.marketing.reach.domain.task.TaskStatus">
@@ -49,7 +70,7 @@
     </sql>
 
     <select id="search" resultType="com.example.marketing.reach.infrastructure.persistence.TaskPO">
-        SELECT <include refid="columns"/> FROM reach_task
+        SELECT <include refid="selectColumns"/> FROM reach_task
         <include refid="searchWhere"/>
         ORDER BY created_at DESC, id DESC LIMIT #{limit} OFFSET #{offset}
     </select>
@@ -59,9 +80,19 @@
     </select>
 
     <select id="findDue" resultType="com.example.marketing.reach.infrastructure.persistence.TaskPO">
-        SELECT <include refid="columns"/> FROM reach_task
+        SELECT <include refid="selectColumns"/> FROM reach_task
         WHERE status = 'SCHEDULED' AND schedule_at &lt;= #{now} AND deleted = 0
         ORDER BY schedule_at, id LIMIT #{limit}
+    </select>
+
+    <select id="findActiveEvents" resultType="com.example.marketing.reach.infrastructure.persistence.TaskPO">
+        SELECT <include refid="selectColumns"/> FROM reach_task
+        WHERE task_type = 'EVENT' AND status = 'ACTIVE' AND trigger_type = #{triggerType} AND deleted = 0
+    </select>
+
+    <select id="findByGoalCampaign" resultType="com.example.marketing.reach.infrastructure.persistence.TaskPO">
+        SELECT <include refid="selectColumns"/> FROM reach_task
+        WHERE goal_campaign_id = #{campaignId} AND deleted = 0 AND status IN ('SCHEDULED', 'RUNNING', 'ACTIVE')
     </select>
 
     <select id="countInProgressByTemplate" resultType="int">

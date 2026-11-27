@@ -30,11 +30,13 @@ public class ReceiptService {
     private final MessageRepository messages;
     private final ReachMessaging messaging;
     private final ReachOutbox outbox;
+    private final SendService sendService;
     private final TransactionTemplate tx;
     private final Clock clock;
 
     public ReceiptService(MessageRepository messages, ReachMessaging messaging, ReachOutbox outbox,
-                          TransactionTemplate tx, Clock clock) {
+                          SendService sendService, TransactionTemplate tx, Clock clock) {
+        this.sendService = sendService;
         this.messages = messages;
         this.messaging = messaging;
         this.outbox = outbox;
@@ -56,6 +58,10 @@ public class ReceiptService {
             outbox.recordsChanged(List.of(messageId));
             return true;
         });
+        if (Boolean.TRUE.equals(changed) && type == ReceiptType.DELIVERY_FAILED) {
+            // a final failure gives the frequency count back (PRD 6.12 rule 5)
+            messages.findById(messageId).ifPresent(sendService::releaseFrequency);
+        }
         return Boolean.TRUE.equals(changed);
     }
 

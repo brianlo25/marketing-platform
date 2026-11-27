@@ -11,7 +11,7 @@ import java.util.Map;
 
 /**
  * Builds {@code mkt_reach_record} documents from {@code reach_message} rows (docs/design/06-es-index.md section
- * 2.1). Conversion fields are filled from M5.
+ * 2.1), including conversions (M5).
  */
 public final class ReachRecordDocuments {
 
@@ -23,11 +23,13 @@ public final class ReachRecordDocuments {
     /**
      * @param readAt when the rows were read; the document version (ADR-0008)
      */
-    public static List<EsDocument> build(List<ReachMessage> messages, Instant readAt) {
-        return messages.stream().map(m -> document(m, readAt)).toList();
+    public static List<EsDocument> build(List<ReachMessage> messages, java.util.Map<Long, BigDecimal> amounts,
+                                         Instant readAt) {
+        return messages.stream().map(m -> document(m, amounts.getOrDefault(m.getId(), BigDecimal.ZERO), readAt))
+                .toList();
     }
 
-    private static EsDocument document(ReachMessage m, Instant readAt) {
+    private static EsDocument document(ReachMessage m, BigDecimal amount, Instant readAt) {
         Map<String, Object> source = new LinkedHashMap<>();
         source.put("messageId", m.getId());
         source.put("taskId", m.getTaskId());
@@ -47,8 +49,8 @@ public final class ReachRecordDocuments {
         if (m.getPlanSendAt() != null) {
             source.put("sendDate", BusinessClock.bizDate(m.getPlanSendAt()).toString());
         }
-        source.put("converted", false);
-        source.put("conversionAmount", BigDecimal.ZERO);
+        source.put("converted", m.isConverted());
+        source.put("conversionAmount", amount);
         source.put("syncedAt", readAt.toString());
         return new EsDocument(m.getId().toString(), readAt.toEpochMilli(), source);
     }

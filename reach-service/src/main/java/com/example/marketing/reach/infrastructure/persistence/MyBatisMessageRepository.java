@@ -79,6 +79,41 @@ public class MyBatisMessageRepository implements MessageRepository {
     }
 
     @Override
+    public Optional<ReachMessage> findByDedupKey(String dedupKey) {
+        return Optional.ofNullable(mapper.findByDedupKey(dedupKey)).map(converter::toDomain);
+    }
+
+    @Override
+    public boolean markFreqCounted(long id, java.time.LocalDate bizDate, Instant at) {
+        return mapper.markFreqCounted(id, bizDate, at) == 1;
+    }
+
+    @Override
+    public boolean defer(long id, Instant until, Instant at) {
+        return mapper.defer(id, until, at) == 1;
+    }
+
+    @Override
+    public boolean resumeDeferred(long id, Instant at) {
+        return mapper.resumeDeferred(id, at) == 1;
+    }
+
+    @Override
+    public boolean markDelivered(long id, Instant at) {
+        return mapper.markDelivered(id, at) == 1;
+    }
+
+    @Override
+    public boolean markConverted(long id, Instant at) {
+        return mapper.markConverted(id, at) == 1;
+    }
+
+    @Override
+    public List<ReachMessage> findOverdueDeferred(Instant before, int limit) {
+        return mapper.findOverdueDeferred(before, limit).stream().map(converter::toDomain).toList();
+    }
+
+    @Override
     public boolean claim(long id, Instant now, Instant leaseUntil) {
         return mapper.claim(id, now, leaseUntil) == 1;
     }
@@ -124,6 +159,11 @@ public class MyBatisMessageRepository implements MessageRepository {
     }
 
     @Override
+    public java.util.Set<Long> usersWithMessages(long executionId, Collection<Long> userIds) {
+        return userIds.isEmpty() ? java.util.Set.of() : new java.util.HashSet<>(mapper.usersOf(executionId, userIds));
+    }
+
+    @Override
     public List<Long> idsOf(long executionId, Collection<Long> userIds) {
         return userIds.isEmpty() ? List.of() : mapper.idsOf(executionId, userIds);
     }
@@ -131,6 +171,29 @@ public class MyBatisMessageRepository implements MessageRepository {
     @Override
     public List<ReachMessage> findOverdueRetries(Instant before, int limit) {
         return mapper.findOverdueRetries(before, limit).stream().map(converter::toDomain).toList();
+    }
+
+    @Override
+    public List<com.example.marketing.reach.domain.port.ReachRecordSummary.Row> summary(long taskId,
+            com.example.marketing.reach.domain.template.Channel channel,
+            com.example.marketing.reach.domain.port.ReachRecordSummary.GroupBy groupBy) {
+        return mapper.summary(taskId, channel,
+                groupBy == com.example.marketing.reach.domain.port.ReachRecordSummary.GroupBy.DAY).stream()
+                .map(row -> com.example.marketing.reach.domain.port.ReachRecordSummary.Row.of(
+                        String.valueOf(value(row, "bucket")), number(row, "messages"), number(row, "sent"),
+                        number(row, "delivered"), number(row, "opened"), number(row, "clicked"),
+                        number(row, "converted"), new java.math.BigDecimal(value(row, "amount").toString())
+                        .setScale(2, java.math.RoundingMode.HALF_UP)))
+                .toList();
+    }
+
+    private static Object value(java.util.Map<String, Object> row, String key) {
+        return row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase());
+    }
+
+    private static long number(java.util.Map<String, Object> row, String key) {
+        Object value = value(row, key);
+        return value == null ? 0 : ((Number) value).longValue();
     }
 
     @Override

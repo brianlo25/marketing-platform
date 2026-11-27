@@ -33,4 +33,8 @@ public interface TaskMapper {
     List<TaskPO> findDue(@Param("now") Instant now, @Param("limit") int limit);
 
     int countInProgressByTemplate(@Param("templateId") long templateId);
+
+    List<TaskPO> findActiveEvents(@Param("triggerType") com.example.marketing.reach.domain.task.TriggerType type);
+
+    List<TaskPO> findByGoalCampaign(@Param("campaignId") long campaignId);
 }

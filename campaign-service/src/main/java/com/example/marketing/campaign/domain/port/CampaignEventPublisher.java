@@ -15,4 +15,11 @@ public interface CampaignEventPublisher {
      * {@code MKT_REWARD_GRANT} for a WIN participation (docs/design/01-architecture.md section 3.3).
      */
     void rewardGrant(Participation participation);
+
+    /** {@code MKT_COUPON_EXPIRING} (PRD CMP-308). */
+    void couponExpiring(com.example.marketing.campaign.domain.participation.UserCoupon coupon);
+
+    /** {@code MKT_COUPON_REDEEMED} (PRD CMP-309). */
+    void couponRedeemed(com.example.marketing.campaign.domain.participation.UserCoupon coupon, long orderId,
+                        java.time.Instant at);
 }

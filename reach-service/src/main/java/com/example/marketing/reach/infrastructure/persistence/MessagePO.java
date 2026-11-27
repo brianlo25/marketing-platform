@@ -30,6 +30,9 @@ public class MessagePO {
     private Instant planSendAt;
     private Instant expireAt;
     private Instant deferredUntil;
+    private boolean freqCounted;
+    private java.time.LocalDate freqBizDate;
+    private boolean converted;
     private int retryCount;
     private Instant nextRetryAt;
     private String providerMsgId;

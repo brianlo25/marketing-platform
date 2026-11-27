@@ -50,6 +50,34 @@
         <include refid="filters"/>
     </select>
 
+    <select id="findExpiring" resultType="com.example.marketing.campaign.infrastructure.persistence.UserCouponPO">
+        SELECT <include refid="columns"/> FROM user_coupon
+        WHERE status = 'AVAILABLE' AND valid_to &gt; #{now} AND valid_to &lt;= #{until} AND expiring_notified = 0
+        ORDER BY valid_to, id LIMIT #{limit}
+    </select>
+
+    <update id="markExpiringNotified">
+        UPDATE user_coupon SET expiring_notified = 1, updated_at = #{now}, version = version + 1
+        WHERE id = #{id} AND expiring_notified = 0
+    </update>
+
+    <select id="findByIds" resultType="com.example.marketing.campaign.infrastructure.persistence.UserCouponPO">
+        SELECT <include refid="columns"/> FROM user_coupon WHERE id IN
+        <foreach collection="ids" item="i" open="(" separator="," close=")">#{i}</foreach>
+    </select>
+
+    <update id="markUsed">
+        UPDATE user_coupon
+        SET status = 'USED', used_at = #{at}, order_id = #{orderId}, updated_at = #{at}, version = version + 1
+        WHERE status = 'AVAILABLE' AND id IN
+        <foreach collection="ids" item="i" open="(" separator="," close=")">#{i}</foreach>
+    </update>
+
+    <select id="countByPrizeAndStatus" resultType="map">
+        SELECT prize_id AS prizeId, status, COUNT(*) AS total FROM user_coupon
+        WHERE campaign_id = #{campaignId} GROUP BY prize_id, status
+    </select>
+
     <update id="expire">
         UPDATE user_coupon
         SET status = 'EXPIRED', updated_at = #{now}, version = version + 1

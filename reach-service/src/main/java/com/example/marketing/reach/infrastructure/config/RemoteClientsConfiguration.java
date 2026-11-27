@@ -14,6 +14,7 @@ import org.springframework.context.annotation.Configuration;
  */
 @Configuration(proxyBeanMethods = false)
 @EnableFeignClients(clients = {AudienceReferenceClient.class, AudienceSnapshotClient.class,
+        com.example.marketing.api.audience.AudienceMatchClient.class,
         CampaignInternalClient.class, MockUserContactClient.class, MockChannelClient.class})
 public class RemoteClientsConfiguration {
 }

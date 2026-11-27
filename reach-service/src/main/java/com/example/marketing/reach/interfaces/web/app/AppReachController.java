@@ -27,10 +27,38 @@ public class AppReachController {
 
     private final ReceiptService receipts;
     private final ReachDtoMapper mapper;
+    private final com.example.marketing.reach.domain.message.SubscriptionRepository subscriptions;
 
-    public AppReachController(ReceiptService receipts, ReachDtoMapper mapper) {
+    public AppReachController(ReceiptService receipts, ReachDtoMapper mapper,
+                              com.example.marketing.reach.domain.message.SubscriptionRepository subscriptions) {
         this.receipts = receipts;
         this.mapper = mapper;
+        this.subscriptions = subscriptions;
+    }
+
+    @Operation(summary = "My marketing subscriptions per channel (PRD RCH-020)")
+    @GetMapping("/reach/subscriptions")
+    public ApiResponse<java.util.Map<com.example.marketing.reach.domain.template.Channel, Boolean>> subscriptions(
+            UserPrincipal user) {
+        java.util.Set<com.example.marketing.reach.domain.template.Channel> off =
+                subscriptions.unsubscribedChannels(user.userId());
+        java.util.Map<com.example.marketing.reach.domain.template.Channel, Boolean> result =
+                new java.util.EnumMap<>(com.example.marketing.reach.domain.template.Channel.class);
+        for (com.example.marketing.reach.domain.template.Channel channel
+                : com.example.marketing.reach.domain.template.Channel.values()) {
+            result.put(channel, !off.contains(channel));
+        }
+        return ApiResponse.ok(result);
+    }
+
+    @Operation(summary = "Turn the marketing messages of a channel on or off")
+    @org.springframework.web.bind.annotation.PutMapping("/reach/subscriptions/{channel}")
+    public ApiResponse<Void> subscribe(UserPrincipal user,
+                                       @PathVariable com.example.marketing.reach.domain.template.Channel channel,
+                                       @jakarta.validation.Valid @org.springframework.web.bind.annotation.RequestBody
+                                       com.example.marketing.reach.interfaces.dto.ReachDtos.SubscriptionRequest request) {
+        subscriptions.save(user.userId(), channel, request.subscribed());
+        return ApiResponse.ok(null);
     }
 
     @Operation(summary = "My in-app messages, newest first", description = "Cursor = last messageId.")

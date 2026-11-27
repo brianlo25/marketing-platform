@@ -73,6 +73,17 @@ public class MyBatisParticipationRepository implements ParticipationRepository {
     }
 
     @Override
+    public long[] countSummary(long campaignId) {
+        java.util.Map<String, Object> row = mapper.countSummary(campaignId);
+        return new long[]{number(row, "participants"), number(row, "participations"), number(row, "wins")};
+    }
+
+    private static long number(java.util.Map<String, Object> row, String key) {
+        Object value = row == null ? null : (row.containsKey(key) ? row.get(key) : row.get(key.toUpperCase()));
+        return value == null ? 0 : ((Number) value).longValue();
+    }
+
+    @Override
     public long sumCostCents(long campaignId) {
         Long sum = mapper.sumCostCents(campaignId);
         return sum == null ? 0 : sum;

@@ -96,6 +96,18 @@ public class AdminTaskController {
         return ApiResponse.ok(mapper.toResponse(tasks.schedule(admin, id)));
     }
 
+    @Operation(summary = "Event task: DRAFT → ACTIVE", description = "Locks the audience filter, if any.")
+    @PostMapping("/reach-tasks/{id}/activate")
+    public ApiResponse<TaskResponse> activate(AdminPrincipal admin, @PathVariable long id) {
+        return ApiResponse.ok(mapper.toResponse(tasks.activate(admin, id)));
+    }
+
+    @Operation(summary = "Event task: ACTIVE / PAUSED → ENDED")
+    @PostMapping("/reach-tasks/{id}/end")
+    public ApiResponse<TaskResponse> end(AdminPrincipal admin, @PathVariable long id) {
+        return ApiResponse.ok(mapper.toResponse(tasks.end(admin, id)));
+    }
+
     @PostMapping("/reach-tasks/{id}/pause")
     public ApiResponse<TaskResponse> pause(AdminPrincipal admin, @PathVariable long id) {
         return ApiResponse.ok(mapper.toResponse(tasks.pause(admin, id)));
@@ -142,6 +154,20 @@ public class AdminTaskController {
         tasks.get(id);
         return ApiResponse.ok(reports.records(new ReachRecordSearch.Query(id, userId, channel, status, skipReason,
                 from, to, cursor, size == null ? 20 : size)));
+    }
+
+    @Operation(summary = "Outcome summary by channel or business day (Elasticsearch aggregation)",
+            description = "from / to are business days (Asia/Taipei). Without Elasticsearch only one task can be "
+                    + "summarized (MySQL); otherwise 30040.")
+    @GetMapping("/reach-records/summary")
+    public ApiResponse<java.util.List<com.example.marketing.reach.domain.port.ReachRecordSummary.Row>> summary(
+            @RequestParam(required = false) Long taskId, @RequestParam(required = false) Channel channel,
+            @RequestParam(required = false) java.time.LocalDate from,
+            @RequestParam(required = false) java.time.LocalDate to,
+            @RequestParam(defaultValue = "CHANNEL")
+            com.example.marketing.reach.domain.port.ReachRecordSummary.GroupBy groupBy) {
+        return ApiResponse.ok(reports.summary(new com.example.marketing.reach.domain.port.ReachRecordSummary.Query(
+                taskId, channel, from, to, groupBy)));
     }
 
     @Operation(summary = "Reach records across tasks (Elasticsearch)")

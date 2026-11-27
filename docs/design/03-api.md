@@ -379,7 +379,7 @@
 | GET | `/api/v1/admin/reach-tasks/{id}/report` | OPERATOR | 成效報表 | RCH-011 |
 | GET | `/api/v1/admin/reach-tasks/{id}/messages` | OPERATOR | 訊息明細：`status`、`skipReason`、`userId`、`channel`、`from`／`to`，游標分頁（個資遮罩）；查 ES `mkt_reach_record`，ES 不可用時改查 MySQL（只支援 `status`、`skipReason`、`userId`） | RCH-011、RCH-027 |
 | GET | `/api/v1/admin/reach-records` | OPERATOR | 跨任務的觸達明細：`taskId`、`userId`、`channel`、`status`、`skipReason`、`from`／`to`（建立時間），`size` ≤ 100，`cursor` 為上一頁最後一筆的排序值；查 ES | RCH-027 |
-| GET | `/api/v1/admin/reach-records/summary` | OPERATOR | 成效彙總（M5）：`taskId`、`channel`、`from`／`to`（業務日）、`groupBy` = `CHANNEL`／`DAY`；每組 `{key, sent, delivered, opened, clicked, converted, conversionAmount, rates}`；ES aggregation，ES 不可用時改用 MySQL 彙總 | RCH-028 |
+| GET | `/api/v1/admin/reach-records/summary` | OPERATOR | 成效彙總（M5）：`taskId`、`channel`、`from`／`to`（業務日）、`groupBy` = `CHANNEL`／`DAY`；每組 `{key, messages, sent, delivered, opened, clicked, converted, conversionAmount, rates{deliveryRate, openRate, ctr, conversionRate}}`；ES aggregation，ES 不可用時改用 MySQL 彙總（此時必須指定 `taskId`，否則 30040） | RCH-028 |
 
 **建立定時任務 request**
 
@@ -443,7 +443,7 @@
 
 | 方法 | 路徑 | 角色 | 說明 | PRD |
 |---|---|---|---|---|
-| GET / PUT | `/api/v1/admin/reach-settings/frequency-cap` | ADMIN | `{global, APP_PUSH, SMS, EMAIL, IN_APP}` | RCH-017 |
+| GET / PUT | `/api/v1/admin/reach-settings/frequency-cap` | ADMIN | `{global, channels: {APP_PUSH, SMS, EMAIL, IN_APP}}`；global 涵蓋外部通道，IN_APP 自成上限；通道上限不得超過 global（30030） | RCH-017 |
 | GET / PUT | `/api/v1/admin/reach-settings/quiet-hours` | ADMIN | `{start, end, channels, deferJitterMinutes}` | RCH-018 |
 | GET / PUT | `/api/v1/admin/reach-settings/channel-rate-limit` | ADMIN | 每通道 QPS | RCH-008 |
 | GET | `/api/v1/admin/frequency/users/{userId}` | ADMIN | 頻控稽核：`date`（預設今天）→ 各通道已計數與上限 | 1.3 |

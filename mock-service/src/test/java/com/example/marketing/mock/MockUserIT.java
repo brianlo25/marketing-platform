@@ -165,4 +165,27 @@ class MockUserIT extends IntegrationTestBase {
         JsonNode invalid = post("/mock/v1/events", Map.of("userId", userId, "type", "ORDER_PAID"));
         assertThat(invalid.path("code").asInt()).as("orders have their own API (M5)").isEqualTo(90000);
     }
+
+    @Test
+    void paidOrdersAreStoredAndAnnouncedWithTheirCoupons() throws IOException {
+        JsonNode generated = post("/mock/v1/users/generate", Map.of("count", 1, "seed", 11));
+        String userId = generated.path("data").path("sampleUserIds").get(0).asText();
+        JsonNode order = post("/mock/v1/orders", Map.of("userId", userId, "amount", "1299.50",
+                "couponIds", List.of("101", "102")));
+        assertThat(order.path("code").asInt()).as(order.toString()).isZero();
+        String orderId = order.path("data").path("orderId").asText();
+        assertThat(jdbc.queryForObject("SELECT amount FROM mock_order WHERE id = ?", java.math.BigDecimal.class,
+                Long.parseLong(orderId))).isEqualByComparingTo("1299.50");
+
+        JsonNode paid = awaitEvent("ORDER_PAID", userId);
+        assertThat(paid.path("orderId").asText()).isEqualTo(orderId);
+        assertThat(paid.path("amount").decimalValue()).isEqualByComparingTo("1299.50");
+        assertThat(paid.path("couponIds").size()).isEqualTo(2);
+        assertThat(paid.path("paidAt").isMissingNode()).isFalse();
+
+        assertThat(post("/mock/v1/orders", Map.of("userId", "1", "amount", "10")).path("code").asInt())
+                .as("unknown user").isEqualTo(90003);
+        assertThat(post("/mock/v1/orders", Map.of("userId", userId, "amount", "-1")).path("code").asInt())
+                .as("negative amount").isEqualTo(90000);
+    }
 }

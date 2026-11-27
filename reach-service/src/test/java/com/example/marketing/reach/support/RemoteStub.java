@@ -136,7 +136,16 @@ public final class RemoteStub {
             String method = exchange.getRequestMethod();
             JsonNode body = "POST".equals(method) ? JSON.readTree(exchange.getRequestBody().readAllBytes()) : null;
             String[] p = path.split("/");
-            if (path.startsWith("/internal/v1/audiences/") && path.contains("/references")) {
+            if ("/internal/v1/audiences/match".equals(path)) {
+                Audience audience = AUDIENCES.get(body.get("audienceId").asLong());
+                List<String> matched = new ArrayList<>();
+                for (JsonNode id : body.get("userIds")) {
+                    if (audience != null && audience.members().contains(id.asLong())) {
+                        matched.add(id.asText());
+                    }
+                }
+                reply(exchange, 200, ok(Map.of("matchedUserIds", matched)));
+            } else if (path.startsWith("/internal/v1/audiences/") && path.contains("/references")) {
                 Audience audience = AUDIENCES.get(Long.parseLong(p[4]));
                 if (audience == null) {
                     reply(exchange, 404, error(20010, "Audience not found"));

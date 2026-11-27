@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.reach.infrastructure.persistence.SubscriptionMapper">
+
+    <insert id="upsert">
+        INSERT INTO user_subscription (id, user_id, channel, subscribed, created_at, updated_at, version)
+        VALUES (#{id}, #{userId}, #{channel}, #{subscribed}, #{now}, #{now}, 0)
+        ON DUPLICATE KEY UPDATE subscribed = VALUES(subscribed), updated_at = VALUES(updated_at),
+            version = version + 1
+    </insert>
+
+    <select id="unsubscribedChannels" resultType="com.example.marketing.reach.domain.template.Channel">
+        SELECT channel FROM user_subscription WHERE user_id = #{userId} AND subscribed = 0
+    </select>
+
+    <select id="unsubscribedUsers" resultType="long">
+        SELECT user_id FROM user_subscription WHERE channel = #{channel} AND subscribed = 0 AND user_id IN
+        <foreach collection="userIds" item="u" open="(" separator="," close=")">#{u}</foreach>
+    </select>
+</mapper>

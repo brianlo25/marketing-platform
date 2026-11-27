@@ -33,4 +33,10 @@ public interface TaskRepository {
 
     /** Whether an in-progress task (SCHEDULED, RUNNING, PAUSED, ACTIVE) uses the template. */
     boolean templateInUse(long templateId);
+
+    /** ACTIVE event tasks of a trigger. */
+    List<ReachTask> findActiveEvents(TriggerType triggerType);
+
+    /** SCHEDULED / RUNNING / ACTIVE tasks whose goal is the campaign (PRD RCH-021). */
+    List<ReachTask> findByGoalCampaign(long campaignId);
 }

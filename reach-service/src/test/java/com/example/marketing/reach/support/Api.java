@@ -34,10 +34,14 @@ public class Api {
     }
 
     public Response app(HttpMethod method, String path, long userId) {
+        return app(method, path, userId, method == HttpMethod.GET ? null : Map.of());
+    }
+
+    public Response app(HttpMethod method, String path, long userId, Object body) {
         HttpHeaders http = new HttpHeaders();
         http.setContentType(MediaType.APPLICATION_JSON);
         http.set("X-User-Id", Long.toString(userId));
-        return exchange(method, path, new HttpEntity<>(method == HttpMethod.GET ? null : Map.of(), http));
+        return exchange(method, path, new HttpEntity<>(body, http));
     }
 
     private Response exchange(HttpMethod method, String path, HttpEntity<?> entity) {

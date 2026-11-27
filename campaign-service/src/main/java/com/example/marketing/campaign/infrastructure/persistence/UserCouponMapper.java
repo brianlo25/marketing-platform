@@ -23,4 +23,16 @@ public interface UserCouponMapper {
     int count(@Param("userId") Long userId, @Param("campaignId") Long campaignId, @Param("status") String status);
 
     int expire(@Param("now") Instant now, @Param("limit") int limit);
+
+    List<UserCouponPO> findExpiring(@Param("now") Instant now, @Param("until") Instant until,
+                                    @Param("limit") int limit);
+
+    int markExpiringNotified(@Param("id") long id, @Param("now") Instant now);
+
+    List<UserCouponPO> findByIds(@Param("ids") java.util.Collection<Long> ids);
+
+    int markUsed(@Param("ids") java.util.Collection<Long> ids, @Param("orderId") long orderId,
+                 @Param("at") Instant at);
+
+    List<java.util.Map<String, Object>> countByPrizeAndStatus(@Param("campaignId") long campaignId);
 }

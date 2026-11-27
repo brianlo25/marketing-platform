@@ -15,6 +15,11 @@ public interface AudienceGateway {
     /** Best effort: a leftover reference only keeps the audience from being deleted. */
     void release(long audienceId, long taskId);
 
+    /**
+     * Which of {@code userIds} (at most 100) belong to the audience at the locked version or snapshot.
+     */
+    java.util.Set<Long> match(long audienceId, Integer versionNo, Long snapshotId, List<Long> userIds);
+
     /** One-off snapshot of a DYNAMIC audience at the locked version. */
     long createSnapshot(long audienceId, Integer versionNo);
 

@@ -35,13 +35,23 @@ public class FeignAudienceGateway implements AudienceGateway {
 
     private final AudienceReferenceClient references;
     private final AudienceSnapshotClient snapshots;
+    private final com.example.marketing.api.audience.AudienceMatchClient matcher;
     private final CircuitBreaker circuitBreaker;
 
     public FeignAudienceGateway(AudienceReferenceClient references, AudienceSnapshotClient snapshots,
+                                com.example.marketing.api.audience.AudienceMatchClient matcher,
                                 CircuitBreakerFactory<?, ?> circuitBreakers) {
         this.references = references;
         this.snapshots = snapshots;
+        this.matcher = matcher;
         this.circuitBreaker = circuitBreakers.create(CIRCUIT_BREAKER);
+    }
+
+    @Override
+    public java.util.Set<Long> match(long audienceId, Integer versionNo, Long snapshotId, List<Long> userIds) {
+        var data = call("match audience", () -> matcher.match(new com.example.marketing.api.audience
+                .AudienceMatchRequest(audienceId, versionNo, snapshotId, userIds)));
+        return data.matchedUserIds() == null ? java.util.Set.of() : java.util.Set.copyOf(data.matchedUserIds());
     }
 
     @Override

@@ -35,6 +35,26 @@ public interface MessageRepository {
      */
     boolean claim(long id, Instant now, Instant leaseUntil);
 
+    Optional<ReachMessage> findByDedupKey(String dedupKey);
+
+    /** Records that the message was counted for {@code bizDate} (released on a final failure). */
+    boolean markFreqCounted(long id, java.time.LocalDate bizDate, Instant at);
+
+    /** PENDING → DEFERRED until {@code until} (quiet hours). */
+    boolean defer(long id, Instant until, Instant at);
+
+    /** DEFERRED → PENDING when the deferral is due. */
+    boolean resumeDeferred(long id, Instant at);
+
+    /** PENDING → DELIVERED (in-app). */
+    boolean markDelivered(long id, Instant at);
+
+    /** First conversion of the message. */
+    boolean markConverted(long id, Instant at);
+
+    /** DEFERRED messages overdue by more than the grace period (ADR-0003 compensation). */
+    List<ReachMessage> findOverdueDeferred(Instant before, int limit);
+
     /**
      * Channel accepted the message: SENT unless a receipt already moved it further.
      */
@@ -71,6 +91,9 @@ public interface MessageRepository {
      */
     int cancel(Collection<Long> ids, Instant at);
 
+    /** Users of the execution who already have a message (redelivered shard). */
+    java.util.Set<Long> usersWithMessages(long executionId, Collection<Long> userIds);
+
     /** Ids of the messages of the execution for the given users (one shard). */
     List<Long> idsOf(long executionId, Collection<Long> userIds);
 
@@ -78,6 +101,11 @@ public interface MessageRepository {
     List<ReachMessage> findOverdueRetries(Instant before, int limit);
 
     List<StatusCount> countByTask(long taskId);
+
+    /** MySQL outcome summary of one task by channel or business day (fallback of the ES summary). */
+    List<com.example.marketing.reach.domain.port.ReachRecordSummary.Row> summary(long taskId,
+            com.example.marketing.reach.domain.template.Channel channel,
+            com.example.marketing.reach.domain.port.ReachRecordSummary.GroupBy groupBy);
 
     CursorPage<ReachMessage> searchByTask(long taskId, MessageStatus status, SkipReason skipReason, Long userId,
                                           Long cursor, int size);

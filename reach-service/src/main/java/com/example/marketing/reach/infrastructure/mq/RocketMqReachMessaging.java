@@ -1,6 +1,7 @@
 package com.example.marketing.reach.infrastructure.mq;
 
 import com.example.marketing.api.mq.MqTopics;
+import com.example.marketing.api.reach.DelayedEvents;
 import com.example.marketing.api.reach.ReachReceiptEvent;
 import com.example.marketing.api.reach.SendRetryEvent;
 import com.example.marketing.common.id.IdGenerator;
@@ -43,6 +44,23 @@ public class RocketMqReachMessaging implements ReachMessaging {
     public void sendRetry(long messageId, int attempt, Instant deliverAt) {
         Message message = message(MqTopics.REACH_DELAYED, SendRetryEvent.TAG, Long.toString(messageId),
                 SendRetryEvent.TAG, new SendRetryEvent(messageId, attempt));
+        message.setDeliverTimeMs(Math.max(deliverAt.toEpochMilli(), clock.millis()));
+        send(message);
+    }
+
+    @Override
+    public void deferredSend(long messageId, Instant deliverAt) {
+        Message message = message(MqTopics.REACH_DELAYED, DelayedEvents.DEFERRED_SEND, Long.toString(messageId),
+                DelayedEvents.DEFERRED_SEND, new DelayedEvents.DeferredSend(messageId));
+        message.setDeliverTimeMs(Math.max(deliverAt.toEpochMilli(), clock.millis()));
+        send(message);
+    }
+
+    @Override
+    public void cartCheck(long taskId, long userId, Instant cartAddAt, String skuId, Instant deliverAt) {
+        Message message = message(MqTopics.REACH_DELAYED, DelayedEvents.CART_CHECK,
+                taskId + ":" + userId + ":" + cartAddAt.toEpochMilli(), DelayedEvents.CART_CHECK,
+                new DelayedEvents.CartCheck(taskId, userId, cartAddAt, skuId));
         message.setDeliverTimeMs(Math.max(deliverAt.toEpochMilli(), clock.millis()));
         send(message);
     }

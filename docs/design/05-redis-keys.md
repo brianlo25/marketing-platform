@@ -64,7 +64,7 @@
 | Key | 型別 | 值 | TTL | 說明 |
 |---|---|---|---|---|
 | `mkt:reach:freq:{userId}:{yyyyMMdd}` | HASH | field：`TOTAL`、`APP_PUSH`、`SMS`、`EMAIL`、`IN_APP` | 48 小時 | 頻控計數（PRD 6.12） |
-| `mkt:reach:cooldown:{taskId}:{userId}` | STRING | 觸發時間 | 冷卻期（1–168 小時） | 事件任務冷卻期 |
+| `mkt:reach:cooldown:{taskId}:{userId}` | STRING | 開啟冷卻期的事件 dedup key | 冷卻期（1–168 小時） | 事件任務冷卻期；同一事件的重送或並行副本（相同 dedup key）不受阻擋，其他事件記為 SKIPPED（DUPLICATE） |
 | `mkt:reach:cart-pending:{taskId}:{userId}` | STRING | `cartAddAt` | 延遲分鐘＋10 分鐘 | 已有等待中的加購檢查（PRD 6.16.3） |
 | `mkt:reach:last-paid:{userId}` | STRING | 最後付款 epoch 毫秒 | 25 小時 | 加購檢查判斷 t0 之後是否付款（最長延遲 24 小時） |
 | `mkt:reach:settings:{settingKey}` | STRING | 設定 JSON | 60 秒 | 頻控、勿擾、通道限流設定快取；管理端修改時刪除 |

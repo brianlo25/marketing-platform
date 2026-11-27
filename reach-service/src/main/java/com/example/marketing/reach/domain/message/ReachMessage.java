@@ -28,6 +28,9 @@ public class ReachMessage {
     private final Instant planSendAt;
     private final Instant expireAt;
     private final Instant deferredUntil;
+    private final boolean freqCounted;
+    private final java.time.LocalDate freqBizDate;
+    private final boolean converted;
     private final int retryCount;
     private final Instant nextRetryAt;
     private final String providerMsgId;

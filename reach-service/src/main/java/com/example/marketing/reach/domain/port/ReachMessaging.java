@@ -12,6 +12,12 @@ public interface ReachMessaging {
     /** {@code MKT_REACH_DELAYED:SEND_RETRY} delivered at {@code deliverAt}. */
     void sendRetry(long messageId, int attempt, Instant deliverAt);
 
+    /** {@code MKT_REACH_DELAYED:DEFERRED_SEND} at the end of the quiet hours. */
+    void deferredSend(long messageId, Instant deliverAt);
+
+    /** {@code MKT_REACH_DELAYED:CART_CHECK} at CART_ADD + N minutes. */
+    void cartCheck(long taskId, long userId, Instant cartAddAt, String skuId, Instant deliverAt);
+
     /** {@code MKT_REACH_RECEIPT} for an open or click reported by the app. */
     void receipt(long messageId, ReceiptType type, Instant occurredAt);
 }

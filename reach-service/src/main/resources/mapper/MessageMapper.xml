@@ -4,19 +4,20 @@
 
     <sql id="columns">
         id, task_id, execution_id, dedup_key, user_id, channel, status, status_rank, skip_reason, fail_reason, title,
-        content, link, plan_send_at, expire_at, deferred_until, retry_count, next_retry_at, provider_msg_id, sent_at,
-        delivered_at, opened_at, clicked_at, read_at, created_at, updated_at
+        content, link, plan_send_at, expire_at, deferred_until, freq_counted, freq_biz_date, converted, retry_count,
+        next_retry_at, provider_msg_id, sent_at, delivered_at, opened_at, clicked_at, read_at, created_at, updated_at
     </sql>
 
     <!-- duplicates of uk_dedup_key are ignored (PRD 6.14 rule 1) -->
     <insert id="insertIgnore">
-        INSERT IGNORE INTO reach_message (<include refid="columns"/>, freq_counted, converted, version)
+        INSERT IGNORE INTO reach_message (<include refid="columns"/>, version)
         VALUES
         <foreach collection="messages" item="m" separator=",">
             (#{m.id}, #{m.taskId}, #{m.executionId}, #{m.dedupKey}, #{m.userId}, #{m.channel}, #{m.status},
              #{m.statusRank}, #{m.skipReason}, #{m.failReason}, #{m.title}, #{m.content}, #{m.link}, #{m.planSendAt},
-             #{m.expireAt}, #{m.deferredUntil}, #{m.retryCount}, #{m.nextRetryAt}, #{m.providerMsgId}, #{m.sentAt},
-             #{m.deliveredAt}, #{m.openedAt}, #{m.clickedAt}, #{m.readAt}, #{m.createdAt}, #{m.updatedAt}, 0, 0, 0)
+             #{m.expireAt}, #{m.deferredUntil}, #{m.freqCounted}, #{m.freqBizDate}, #{m.converted}, #{m.retryCount},
+             #{m.nextRetryAt}, #{m.providerMsgId}, #{m.sentAt}, #{m.deliveredAt}, #{m.openedAt}, #{m.clickedAt},
+             #{m.readAt}, #{m.createdAt}, #{m.updatedAt}, 0)
         </foreach>
     </insert>
 
@@ -37,6 +38,47 @@
         SELECT <include refid="columns"/> FROM reach_message
         WHERE execution_id = #{executionId} AND status = 'PENDING' AND user_id IN
         <foreach collection="userIds" item="u" open="(" separator="," close=")">#{u}</foreach>
+    </select>
+
+    <select id="findByDedupKey" resultType="com.example.marketing.reach.infrastructure.persistence.MessagePO">
+        SELECT <include refid="columns"/> FROM reach_message WHERE dedup_key = #{dedupKey}
+    </select>
+
+    <update id="markFreqCounted">
+        UPDATE reach_message SET freq_counted = 1, freq_biz_date = #{bizDate}, updated_at = #{at}
+        WHERE id = #{id} AND freq_counted = 0
+    </update>
+
+    <!-- quiet hours: PENDING → DEFERRED until the given time (PRD 6.13) -->
+    <update id="defer">
+        UPDATE reach_message
+        SET status = 'DEFERRED', deferred_until = #{until}, next_retry_at = NULL, updated_at = #{at},
+            version = version + 1
+        WHERE id = #{id} AND status = 'PENDING'
+    </update>
+
+    <update id="resumeDeferred">
+        UPDATE reach_message SET status = 'PENDING', next_retry_at = NULL, updated_at = #{at}, version = version + 1
+        WHERE id = #{id} AND status = 'DEFERRED'
+    </update>
+
+    <update id="markDelivered">
+        UPDATE reach_message
+        SET status = 'DELIVERED', status_rank = 2, sent_at = COALESCE(sent_at, #{at}),
+            delivered_at = COALESCE(delivered_at, #{at}), next_retry_at = NULL, updated_at = #{at},
+            version = version + 1
+        WHERE id = #{id} AND status = 'PENDING'
+    </update>
+
+    <update id="markConverted">
+        UPDATE reach_message SET converted = 1, updated_at = #{at}, version = version + 1
+        WHERE id = #{id} AND converted = 0
+    </update>
+
+    <select id="findOverdueDeferred" resultType="com.example.marketing.reach.infrastructure.persistence.MessagePO">
+        SELECT <include refid="columns"/> FROM reach_message
+        WHERE status = 'DEFERRED' AND deferred_until &lt; #{before}
+        ORDER BY deferred_until LIMIT #{limit}
     </select>
 
     <update id="claim">
@@ -111,6 +153,11 @@
         <foreach collection="ids" item="i" open="(" separator="," close=")">#{i}</foreach>
     </update>
 
+    <select id="usersOf" resultType="long">
+        SELECT user_id FROM reach_message WHERE execution_id = #{executionId} AND user_id IN
+        <foreach collection="userIds" item="u" open="(" separator="," close=")">#{u}</foreach>
+    </select>
+
     <select id="idsOf" resultType="long">
         SELECT id FROM reach_message WHERE execution_id = #{executionId} AND user_id IN
         <foreach collection="userIds" item="u" open="(" separator="," close=")">#{u}</foreach>
@@ -120,6 +167,24 @@
         SELECT <include refid="columns"/> FROM reach_message
         WHERE status = 'PENDING' AND next_retry_at &lt; #{before}
         ORDER BY next_retry_at LIMIT #{limit}
+    </select>
+
+    <!-- MySQL fallback of the outcome summary (ES unavailable); always scoped to one task -->
+    <select id="summary" resultType="map">
+        SELECT
+            <choose>
+                <when test="day">DATE_FORMAT(CONVERT_TZ(m.plan_send_at, '+00:00', '+08:00'), '%Y-%m-%d')</when>
+                <otherwise>m.channel</otherwise>
+            </choose> AS bucket,
+            COUNT(*) AS messages, SUM(m.sent_at IS NOT NULL) AS sent, SUM(m.delivered_at IS NOT NULL) AS delivered,
+            SUM(m.opened_at IS NOT NULL) AS opened, SUM(m.clicked_at IS NOT NULL) AS clicked,
+            SUM(m.converted = 1) AS converted, COALESCE(SUM(c.amount), 0) AS amount
+        FROM reach_message m
+        LEFT JOIN (SELECT message_id, SUM(amount) AS amount FROM reach_conversion WHERE task_id = #{taskId}
+                   GROUP BY message_id) c ON c.message_id = m.id
+        WHERE m.task_id = #{taskId}
+        <if test="channel != null">AND m.channel = #{channel}</if>
+        GROUP BY bucket ORDER BY bucket
     </select>
 
     <select id="countByTask" resultType="com.example.marketing.reach.infrastructure.persistence.StatusCountPO">

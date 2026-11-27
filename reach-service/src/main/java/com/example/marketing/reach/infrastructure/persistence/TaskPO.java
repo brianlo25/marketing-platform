@@ -33,6 +33,12 @@ public class TaskPO {
     private int messageTtlMinutes;
     private ConversionGoal conversionGoal;
     private Long goalCampaignId;
+    private com.example.marketing.reach.domain.task.TriggerType triggerType;
+    private Integer delayMinutes;
+    private Long triggerCampaignId;
+    private Integer cooldownHours;
+    private Instant activeFrom;
+    private Instant activeTo;
     private String createdBy;
     private Instant finishedAt;
     private Instant createdAt;

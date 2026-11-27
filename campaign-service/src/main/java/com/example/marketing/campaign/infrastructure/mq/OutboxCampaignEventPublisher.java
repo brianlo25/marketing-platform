@@ -37,4 +37,23 @@ public class OutboxCampaignEventPublisher implements CampaignEventPublisher {
         outboxWriter.append(MqTopics.REWARD_GRANT, RewardGrantEvent.TAG_COUPON, Long.toString(participation.id()),
                 RewardGrantEvent.EVENT_TYPE, event);
     }
+
+    @Override
+    public void couponExpiring(com.example.marketing.campaign.domain.participation.UserCoupon coupon) {
+        var event = new com.example.marketing.api.campaign.CouponExpiringEvent(coupon.id(), coupon.userId(),
+                coupon.campaignId(), coupon.couponName(), coupon.couponType().name(), coupon.validTo());
+        outboxWriter.append(MqTopics.COUPON_EXPIRING, com.example.marketing.api.campaign.CouponExpiringEvent.TAG,
+                Long.toString(coupon.id()), com.example.marketing.api.campaign.CouponExpiringEvent.EVENT_TYPE,
+                event);
+    }
+
+    @Override
+    public void couponRedeemed(com.example.marketing.campaign.domain.participation.UserCoupon coupon, long orderId,
+                               java.time.Instant at) {
+        var event = new com.example.marketing.api.campaign.CouponRedeemedEvent(coupon.id(), coupon.userId(),
+                coupon.campaignId(), orderId, at);
+        outboxWriter.append(MqTopics.COUPON_REDEEMED, com.example.marketing.api.campaign.CouponRedeemedEvent.TAG,
+                Long.toString(coupon.id()), com.example.marketing.api.campaign.CouponRedeemedEvent.EVENT_TYPE,
+                event);
+    }
 }

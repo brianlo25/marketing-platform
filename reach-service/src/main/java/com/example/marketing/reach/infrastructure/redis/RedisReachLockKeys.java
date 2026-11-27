@@ -20,6 +20,11 @@ public class RedisReachLockKeys implements ReachLockKeys {
     }
 
     @Override
+    public String deferredCompensation() {
+        return RedisKeys.jobLock("deferred-compensation-job");
+    }
+
+    @Override
     public String execution(long executionId) {
         return RedisKeys.executionLock(executionId);
     }

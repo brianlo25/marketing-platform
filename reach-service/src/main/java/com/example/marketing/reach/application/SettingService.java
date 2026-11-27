@@ -64,6 +64,66 @@ public class SettingService {
         }
     }
 
+    public com.example.marketing.reach.domain.setting.FrequencyCap frequencyCap() {
+        com.fasterxml.jackson.databind.JsonNode json = read(SettingRepository.FREQUENCY_CAP);
+        Map<Channel, Integer> caps = new EnumMap<>(Channel.class);
+        for (Channel channel : Channel.values()) {
+            caps.put(channel, json.path(channel.name()).asInt(0));
+        }
+        return new com.example.marketing.reach.domain.setting.FrequencyCap(json.path("global").asInt(0), caps);
+    }
+
+    public com.example.marketing.reach.domain.setting.QuietHours quietHours() {
+        com.fasterxml.jackson.databind.JsonNode json = read(SettingRepository.QUIET_HOURS);
+        java.util.Set<Channel> channels = java.util.EnumSet.noneOf(Channel.class);
+        json.path("channels").forEach(c -> {
+            Channel channel = Channel.parse(c.asText());
+            if (channel != null) {
+                channels.add(channel);
+            }
+        });
+        return com.example.marketing.reach.domain.setting.QuietHours.of(json.path("start").asText(),
+                json.path("end").asText(), channels, json.path("deferJitterMinutes").asInt(0));
+    }
+
+    public com.example.marketing.reach.domain.setting.FrequencyCap updateFrequencyCap(
+            AdminPrincipal admin, com.example.marketing.reach.domain.setting.FrequencyCap cap) {
+        Map<String, Integer> json = new java.util.LinkedHashMap<>();
+        json.put("global", cap.global());
+        cap.channels().forEach((channel, value) -> json.put(channel.name(), value));
+        save(admin, SettingRepository.FREQUENCY_CAP, json);
+        return frequencyCap();
+    }
+
+    public com.example.marketing.reach.domain.setting.QuietHours updateQuietHours(
+            AdminPrincipal admin, com.example.marketing.reach.domain.setting.QuietHours quiet) {
+        Map<String, Object> json = new java.util.LinkedHashMap<>();
+        json.put("start", quiet.start().toString());
+        json.put("end", quiet.end().toString());
+        json.put("channels", quiet.channels().stream().map(Channel::name).sorted().toList());
+        json.put("deferJitterMinutes", quiet.deferJitterMinutes());
+        save(admin, SettingRepository.QUIET_HOURS, json);
+        return quietHours();
+    }
+
+    private void save(AdminPrincipal admin, String key, Object json) {
+        tx.executeWithoutResult(s -> {
+            settings.save(key, write(json), admin.adminId(), clock.instant().truncatedTo(ChronoUnit.MILLIS));
+            auditLog.write(admin, "REACH_SETTING_UPDATE", "REACH_SETTING", key, json);
+        });
+        caches.evictSetting(key);
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode read(String key) {
+        String json = caches.setting(key, () -> settings.find(key))
+                .orElseThrow(() -> new IllegalStateException(key + " setting is missing"));
+        try {
+            return objectMapper.readTree(json);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Unreadable " + key + " setting", e);
+        }
+    }
+
     /** Start-up: limiters get the stored rates unless Redis already has them. */
     public void initializeRateLimiters() {
         rateLimiter.initialize(channelRateLimits().rates());

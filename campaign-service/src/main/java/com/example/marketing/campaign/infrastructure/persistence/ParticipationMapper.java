@@ -30,6 +30,8 @@ public interface ParticipationMapper {
 
     Long sumCostCents(@Param("campaignId") long campaignId);
 
+    java.util.Map<String, Object> countSummary(@Param("campaignId") long campaignId);
+
     List<IdCountPO> countByUserActiveBetween(@Param("campaignId") long campaignId, @Param("from") Instant from,
                                              @Param("to") Instant to);
 

@@ -64,6 +64,8 @@ class ScheduledReachIT extends IntegrationTestBase {
     @BeforeEach
     void setUp() {
         api = new Api(rest);
+        // these tests are about dispatch, not quiet hours (which depend on the time of day)
+        com.example.marketing.reach.support.ReachSettings.quietHoursOff(api);
     }
 
     @AfterEach
@@ -346,8 +348,12 @@ class ScheduledReachIT extends IntegrationTestBase {
         assertThat(api.operator(HttpMethod.PUT, "/api/v1/admin/templates/" + push, Map.of("version",
                 template.<Integer>read("$.data.version"), "name", "x", "title", "t", "content", "changed")).code())
                 .as("used by a scheduled task").isEqualTo(30004);
-        assertThat(api.operator(HttpMethod.POST, "/api/v1/admin/reach-tasks/" + taskId + "/pause", null).code())
-                .as("only RUNNING tasks pause").isEqualTo(30011);
+        assertThat(api.operator(HttpMethod.POST, "/api/v1/admin/reach-tasks/" + taskId + "/pause", null)
+                .<String>read("$.data.status")).as("P1: a scheduled task can pause").isEqualTo("PAUSED");
+        assertThat(api.operator(HttpMethod.POST, "/api/v1/admin/reach-tasks/" + taskId + "/resume", null)
+                .<String>read("$.data.status")).as("back to SCHEDULED: it never started").isEqualTo("SCHEDULED");
+        assertThat(api.operator(HttpMethod.POST, "/api/v1/admin/reach-tasks/" + taskId + "/activate", null).code())
+                .as("only event tasks activate").isEqualTo(30011);
     }
 
     // ------------------------------------------------------------------ helpers

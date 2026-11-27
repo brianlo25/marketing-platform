@@ -59,6 +59,12 @@
         GROUP BY prize_id
     </select>
 
+    <select id="countSummary" resultType="map">
+        SELECT COUNT(DISTINCT user_id) AS participants, COUNT(*) AS participations,
+               COALESCE(SUM(result = 'WIN'), 0) AS wins
+        FROM participation WHERE campaign_id = #{campaignId}
+    </select>
+
     <select id="sumCostCents" resultType="long">
         SELECT COALESCE(SUM(cost * 100), 0) FROM participation WHERE campaign_id = #{campaignId}
     </select>

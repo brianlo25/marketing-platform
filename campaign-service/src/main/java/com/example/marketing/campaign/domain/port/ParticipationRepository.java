@@ -41,6 +41,11 @@ public interface ParticipationRepository {
     long sumCostCents(long campaignId);
 
     /**
+     * @return {@code [participants, participations, wins]} of the campaign
+     */
+    long[] countSummary(long campaignId);
+
+    /**
      * Participation count per user, for users who participated in {@code [from, to)}.
      */
     Map<Long, Integer> countByUserActiveBetween(long campaignId, Instant from, Instant to);

@@ -24,6 +24,21 @@ public interface MessageMapper {
 
     List<MessagePO> findPending(@Param("executionId") long executionId, @Param("userIds") Collection<Long> userIds);
 
+    MessagePO findByDedupKey(@Param("dedupKey") String dedupKey);
+
+    int markFreqCounted(@Param("id") long id, @Param("bizDate") java.time.LocalDate bizDate,
+                        @Param("at") Instant at);
+
+    int defer(@Param("id") long id, @Param("until") Instant until, @Param("at") Instant at);
+
+    int resumeDeferred(@Param("id") long id, @Param("at") Instant at);
+
+    int markDelivered(@Param("id") long id, @Param("at") Instant at);
+
+    int markConverted(@Param("id") long id, @Param("at") Instant at);
+
+    List<MessagePO> findOverdueDeferred(@Param("before") Instant before, @Param("limit") int limit);
+
     int claim(@Param("id") long id, @Param("now") Instant now, @Param("leaseUntil") Instant leaseUntil);
 
     int markSent(@Param("id") long id, @Param("providerMsgId") String providerMsgId, @Param("at") Instant at);
@@ -45,11 +60,17 @@ public interface MessageMapper {
 
     int cancel(@Param("ids") Collection<Long> ids, @Param("at") Instant at);
 
+    List<Long> usersOf(@Param("executionId") long executionId, @Param("userIds") Collection<Long> userIds);
+
     List<Long> idsOf(@Param("executionId") long executionId, @Param("userIds") Collection<Long> userIds);
 
     List<MessagePO> findOverdueRetries(@Param("before") Instant before, @Param("limit") int limit);
 
     List<StatusCountPO> countByTask(@Param("taskId") long taskId);
+
+    List<java.util.Map<String, Object>> summary(@Param("taskId") long taskId,
+                                                @Param("channel") com.example.marketing.reach.domain.template.Channel channel,
+                                                @Param("day") boolean day);
 
     List<MessagePO> searchByTask(@Param("taskId") long taskId, @Param("status") MessageStatus status,
                                  @Param("skipReason") SkipReason skipReason, @Param("userId") Long userId,

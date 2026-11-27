@@ -35,4 +35,10 @@ public class ReachJobScheduler {
     public void retryCompensation() {
         retries.compensate();
     }
+
+    @Scheduled(fixedDelayString = "${mkt.reach.jobs.deferred-compensation-interval:60s}",
+            initialDelayString = "${mkt.reach.jobs.initial-delay:10s}")
+    public void deferredCompensation() {
+        retries.compensateDeferred();
+    }
 }

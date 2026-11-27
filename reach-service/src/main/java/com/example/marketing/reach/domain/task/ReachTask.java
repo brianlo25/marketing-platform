@@ -15,12 +15,13 @@ import lombok.Builder;
 import lombok.Getter;
 
 /**
- * Reach task aggregate and its state machine (PRD 6.10). Scheduled tasks only in M4; event tasks come in M5.
+ * Reach task aggregate and its state machines (PRD 6.10).
  *
  * <pre>
- * DRAFT -schedule-&gt; SCHEDULED -due-&gt; RUNNING -all shards done-&gt; COMPLETED
- * SCHEDULED / RUNNING / PAUSED -cancel-&gt; CANCELLED;  RUNNING &lt;-pause / resume-&gt; PAUSED
- * RUNNING / PAUSED -audience snapshot failed-&gt; FAILED
+ * Scheduled: DRAFT -schedule-&gt; SCHEDULED -due-&gt; RUNNING -all shards done-&gt; COMPLETED
+ *            SCHEDULED / RUNNING / PAUSED -cancel-&gt; CANCELLED;  SCHEDULED / RUNNING -pause-&gt; PAUSED -resume-&gt;
+ *            back where it was;  RUNNING / PAUSED -audience snapshot failed-&gt; FAILED
+ * Event:     DRAFT -activate-&gt; ACTIVE &lt;-pause / resume-&gt; PAUSED;  ACTIVE / PAUSED -end-&gt; ENDED
  * </pre>
  */
 @Getter
@@ -33,6 +34,11 @@ public class ReachTask {
     public static final int MAX_PARAMS = 50;
     public static final int PARAM_VALUE_MAX = 500;
     public static final Duration MIN_LEAD_TIME = Duration.ofMinutes(1);
+    public static final int DEFAULT_DELAY_MINUTES = 30;
+    public static final int MIN_DELAY_MINUTES = 10;
+    public static final int MAX_DELAY_MINUTES = 1440;
+    public static final int DEFAULT_COOLDOWN_HOURS = 24;
+    public static final int MAX_COOLDOWN_HOURS = 168;
 
     private final Long id;
     private final String name;
@@ -51,6 +57,12 @@ public class ReachTask {
     private final int messageTtlMinutes;
     private final ConversionGoal conversionGoal;
     private final Long goalCampaignId;
+    private final TriggerType triggerType;
+    private final Integer delayMinutes;
+    private final Long triggerCampaignId;
+    private final Integer cooldownHours;
+    private final Instant activeFrom;
+    private final Instant activeTo;
     private final String createdBy;
     private final Instant finishedAt;
     private final Instant createdAt;
@@ -63,8 +75,12 @@ public class ReachTask {
                 .build().withDraft(valid, now);
     }
 
+    public boolean event() {
+        return taskType == TaskType.EVENT;
+    }
+
     /**
-     * Replaces the draft fields (PRD 6.10: only before scheduling).
+     * Replaces the draft fields (PRD 6.10: only before scheduling or activation).
      */
     public ReachTask change(TaskDraft draft, Instant now) {
         requireStatus(Set.of(TaskStatus.DRAFT), "edit");
@@ -75,16 +91,31 @@ public class ReachTask {
     }
 
     /**
-     * DRAFT → SCHEDULED with the locked audience; a send-now task is due right away.
+     * Scheduled task: DRAFT → SCHEDULED with the locked audience; a send-now task is due right away.
      */
     public ReachTask schedule(AudienceLock lock, Instant now) {
+        requireType(TaskType.SCHEDULED, "schedule");
         requireStatus(Set.of(TaskStatus.DRAFT), "schedule");
         Instant at = sendNow ? now : scheduleAt;
         if (!sendNow) {
             requireLeadTime(at, now);
         }
-        return toBuilder().status(TaskStatus.SCHEDULED).scheduleAt(at).audienceType(lock.audienceType())
-                .audienceVersion(lock.versionNo()).audienceSnapshotId(lock.snapshotId()).updatedAt(now).build();
+        return withLock(lock).status(TaskStatus.SCHEDULED).scheduleAt(at).updatedAt(now).build();
+    }
+
+    /**
+     * Event task: DRAFT → ACTIVE; the audience filter (if any) is locked at activation (PRD 6.9.4 rule 3).
+     *
+     * @param lock {@code null} when the task has no audience filter
+     */
+    public ReachTask activate(AudienceLock lock, Instant now) {
+        requireType(TaskType.EVENT, "activate");
+        requireStatus(Set.of(TaskStatus.DRAFT), "activate");
+        if (activeTo != null && !activeTo.isAfter(now)) {
+            throw invalid("activeTo", "is already over");
+        }
+        ReachTaskBuilder builder = lock == null ? toBuilder() : withLock(lock);
+        return builder.status(TaskStatus.ACTIVE).updatedAt(now).build();
     }
 
     public ReachTask start(Instant now) {
@@ -92,19 +123,33 @@ public class ReachTask {
         return toBuilder().status(TaskStatus.RUNNING).updatedAt(now).build();
     }
 
+    /**
+     * RUNNING / ACTIVE → PAUSED; SCHEDULED → PAUSED as well (P1, e.g. the goal campaign went offline).
+     */
     public ReachTask pause(Instant now) {
-        requireStatus(Set.of(TaskStatus.RUNNING), "pause");
+        requireStatus(Set.of(TaskStatus.RUNNING, TaskStatus.ACTIVE, TaskStatus.SCHEDULED), "pause");
         return toBuilder().status(TaskStatus.PAUSED).updatedAt(now).build();
     }
 
-    public ReachTask resume(Instant now) {
+    /**
+     * PAUSED → ACTIVE (event), RUNNING (scheduled task that had started) or SCHEDULED (not started yet).
+     */
+    public ReachTask resume(boolean started, Instant now) {
         requireStatus(Set.of(TaskStatus.PAUSED), "resume");
-        return toBuilder().status(TaskStatus.RUNNING).updatedAt(now).build();
+        TaskStatus next = event() ? TaskStatus.ACTIVE : started ? TaskStatus.RUNNING : TaskStatus.SCHEDULED;
+        return toBuilder().status(next).updatedAt(now).build();
     }
 
     public ReachTask cancel(Instant now) {
+        requireType(TaskType.SCHEDULED, "cancel");
         requireStatus(Set.of(TaskStatus.SCHEDULED, TaskStatus.RUNNING, TaskStatus.PAUSED), "cancel");
         return toBuilder().status(TaskStatus.CANCELLED).finishedAt(now).updatedAt(now).build();
+    }
+
+    public ReachTask end(Instant now) {
+        requireType(TaskType.EVENT, "end");
+        requireStatus(Set.of(TaskStatus.ACTIVE, TaskStatus.PAUSED), "end");
+        return toBuilder().status(TaskStatus.ENDED).finishedAt(now).updatedAt(now).build();
     }
 
     public ReachTask complete(Instant now) {
@@ -122,19 +167,46 @@ public class ReachTask {
     }
 
     /**
+     * Event task accepting events that happened at {@code at} (ACTIVE and within the active period).
+     */
+    public boolean acceptsEventAt(Instant at) {
+        return status == TaskStatus.ACTIVE && (activeFrom == null || !at.isBefore(activeFrom))
+                && (activeTo == null || at.isBefore(activeTo));
+    }
+
+    /**
      * End of the validity period of a message planned at {@code planSendAt} (PRD 6.14 rule 3).
      */
     public Instant expireAt(Instant planSendAt) {
         return planSendAt.plus(Duration.ofMinutes(messageTtlMinutes));
     }
 
+    public Duration cooldown() {
+        return Duration.ofHours(cooldownHours == null ? DEFAULT_COOLDOWN_HOURS : cooldownHours);
+    }
+
+    private ReachTaskBuilder withLock(AudienceLock lock) {
+        return toBuilder().audienceType(lock.audienceType()).audienceVersion(lock.versionNo())
+                .audienceSnapshotId(lock.snapshotId());
+    }
+
     private ReachTask withDraft(TaskDraft draft, Instant now) {
+        boolean event = draft.taskType() == TaskType.EVENT;
         return toBuilder().name(draft.name().trim()).taskType(draft.taskType()).channel(draft.channel())
                 .templateId(draft.templateId()).params(Map.copyOf(draft.params())).audienceId(draft.audienceId())
-                .sendNow(draft.sendNow()).scheduleAt(draft.sendNow() ? null : draft.scheduleAt())
+                .sendNow(!event && draft.sendNow()).scheduleAt(event || draft.sendNow() ? null : draft.scheduleAt())
                 .quietPolicy(draft.quietPolicy()).messageTtlMinutes(draft.messageTtlMinutes())
-                .conversionGoal(draft.conversionGoal()).goalCampaignId(draft.goalCampaignId()).updatedAt(now)
-                .build();
+                .conversionGoal(draft.conversionGoal()).goalCampaignId(draft.goalCampaignId())
+                .triggerType(draft.triggerType()).delayMinutes(draft.delayMinutes())
+                .triggerCampaignId(draft.triggerCampaignId()).cooldownHours(draft.cooldownHours())
+                .activeFrom(draft.activeFrom()).activeTo(draft.activeTo()).updatedAt(now).build();
+    }
+
+    private void requireType(TaskType type, String action) {
+        if (taskType != type) {
+            throw new BizException(ReachErrorCode.TASK_STATUS_INVALID, "Cannot " + action + " a " + taskType
+                    + " task");
+        }
     }
 
     private void requireStatus(Set<TaskStatus> allowed, String action) {
@@ -151,23 +223,43 @@ public class ReachTask {
         if (draft.taskType() == null) {
             throw invalid("taskType", "must be SCHEDULED or EVENT");
         }
-        if (draft.taskType() == TaskType.EVENT) {
-            throw invalid("taskType", "event tasks are not available yet");
-        }
         if (draft.channel() == null) {
             throw invalid("channel", "must be APP_PUSH, SMS, EMAIL or IN_APP");
         }
         if (draft.templateId() == null) {
             throw invalid("templateId", "is required");
         }
-        if (draft.audienceId() == null) {
-            throw invalid("audienceId", "is required for scheduled tasks");
-        }
-        if (!draft.sendNow()) {
-            if (draft.scheduleAt() == null) {
-                throw invalid("scheduleAt", "is required unless sendNow is true");
+        boolean event = draft.taskType() == TaskType.EVENT;
+        Integer delay = null;
+        Integer cooldown = null;
+        if (event) {
+            if (draft.triggerType() == null) {
+                throw invalid("trigger.type", "is required for event tasks");
             }
-            requireLeadTime(draft.scheduleAt(), now);
+            if (draft.triggerType() == TriggerType.CART_ABANDONED) {
+                delay = draft.delayMinutes() == null ? DEFAULT_DELAY_MINUTES : draft.delayMinutes();
+                if (delay < MIN_DELAY_MINUTES || delay > MAX_DELAY_MINUTES) {
+                    throw invalid("trigger.delayMinutes", "must be " + MIN_DELAY_MINUTES + "-" + MAX_DELAY_MINUTES);
+                }
+            }
+            cooldown = draft.cooldownHours() == null ? DEFAULT_COOLDOWN_HOURS : draft.cooldownHours();
+            if (cooldown < 1 || cooldown > MAX_COOLDOWN_HOURS) {
+                throw invalid("cooldownHours", "must be 1-" + MAX_COOLDOWN_HOURS);
+            }
+            if (draft.activeFrom() != null && draft.activeTo() != null
+                    && !draft.activeTo().isAfter(draft.activeFrom())) {
+                throw invalid("activeTo", "must be after activeFrom");
+            }
+        } else {
+            if (draft.audienceId() == null) {
+                throw invalid("audienceId", "is required for scheduled tasks");
+            }
+            if (!draft.sendNow()) {
+                if (draft.scheduleAt() == null) {
+                    throw invalid("scheduleAt", "is required unless sendNow is true");
+                }
+                requireLeadTime(draft.scheduleAt(), now);
+            }
         }
         Map<String, String> params = draft.params() == null ? Map.of() : draft.params();
         if (params.size() > MAX_PARAMS) {
@@ -196,7 +288,10 @@ public class ReachTask {
         }
         QuietPolicy quiet = draft.quietPolicy() == null ? QuietPolicy.DEFER : draft.quietPolicy();
         return new TaskDraft(draft.name(), draft.taskType(), draft.channel(), draft.templateId(), copy,
-                draft.audienceId(), draft.scheduleAt(), draft.sendNow(), quiet, ttl, goal, draft.goalCampaignId());
+                draft.audienceId(), draft.scheduleAt(), draft.sendNow(), quiet, ttl, goal, draft.goalCampaignId(),
+                event ? draft.triggerType() : null, delay,
+                event && draft.triggerType() == TriggerType.COUPON_EXPIRING ? draft.triggerCampaignId() : null,
+                cooldown, event ? draft.activeFrom() : null, event ? draft.activeTo() : null);
     }
 
     private static void requireLeadTime(Instant scheduleAt, Instant now) {

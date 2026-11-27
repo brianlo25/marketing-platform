@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.reach.infrastructure.persistence.ConversionMapper">
+
+    <insert id="insert">
+        INSERT INTO reach_conversion (id, message_id, task_id, user_id, conversion_type, ref_id, amount,
+                                      converted_at, created_at)
+        VALUES (#{id}, #{messageId}, #{taskId}, #{userId}, #{type}, #{refId}, #{amount}, #{convertedAt}, #{now})
+    </insert>
+
+    <!-- idx_user_clicked (user_id, clicked_at): the latest click in the window whose task goal matches -->
+    <select id="findAttributable" resultType="map">
+        SELECT m.id AS messageId, m.task_id AS taskId
+        FROM reach_message m
+        JOIN reach_task t ON t.id = m.task_id
+        WHERE m.user_id = #{userId} AND m.clicked_at &gt;= #{since} AND m.clicked_at &lt;= #{until}
+          AND t.conversion_goal = #{goal}
+        <if test="campaignId != null">AND t.goal_campaign_id = #{campaignId}</if>
+        ORDER BY m.clicked_at DESC, m.id DESC
+        LIMIT 1
+    </select>
+
+    <select id="totals" resultType="map">
+        SELECT COUNT(DISTINCT message_id) AS conversions, COALESCE(SUM(amount), 0) AS amount
+        FROM reach_conversion WHERE task_id = #{taskId}
+    </select>
+
+    <select id="amounts" resultType="map">
+        SELECT message_id AS messageId, SUM(amount) AS amount FROM reach_conversion WHERE message_id IN
+        <foreach collection="ids" item="i" open="(" separator="," close=")">#{i}</foreach>
+        GROUP BY message_id
+    </select>
+</mapper>

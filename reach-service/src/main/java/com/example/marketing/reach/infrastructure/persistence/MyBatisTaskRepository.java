@@ -70,4 +70,14 @@ public class MyBatisTaskRepository implements TaskRepository {
     public boolean templateInUse(long templateId) {
         return mapper.countInProgressByTemplate(templateId) > 0;
     }
+
+    @Override
+    public List<ReachTask> findActiveEvents(com.example.marketing.reach.domain.task.TriggerType triggerType) {
+        return mapper.findActiveEvents(triggerType).stream().map(converter::toDomain).toList();
+    }
+
+    @Override
+    public List<ReachTask> findByGoalCampaign(long campaignId) {
+        return mapper.findByGoalCampaign(campaignId).stream().map(converter::toDomain).toList();
+    }
 }

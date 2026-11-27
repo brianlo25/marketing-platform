@@ -40,6 +40,11 @@ public abstract class IntegrationTestBase {
         ROCKETMQ.createTopic(MqTopics.REACH_DELAYED, "DELAY");
         ROCKETMQ.createTopic(MqTopics.REACH_RECEIPT, "NORMAL");
         ROCKETMQ.createTopic(MqTopics.REACH_RECORD_CHANGED, "NORMAL");
+        ROCKETMQ.createTopic(MqTopics.USER_EVENT, "NORMAL");
+        // TRANSACTION in production (ADR-0002); the consumer side does not depend on the type
+        ROCKETMQ.createTopic(MqTopics.CAMPAIGN_PARTICIPATED, "NORMAL");
+        ROCKETMQ.createTopic(MqTopics.CAMPAIGN_STATUS_CHANGED, "NORMAL");
+        ROCKETMQ.createTopic(MqTopics.COUPON_EXPIRING, "NORMAL");
     }
 
     @DynamicPropertySource
