@@ -1,0 +1,4 @@
+com.example.marketing.common.time.BusinessClockAutoConfiguration
+com.example.marketing.common.json.MarketingJacksonAutoConfiguration
+com.example.marketing.common.web.MarketingWebAutoConfiguration
+com.example.marketing.common.id.IdGeneratorAutoConfiguration

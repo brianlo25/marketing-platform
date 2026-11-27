@@ -1,0 +1,6 @@
+# Local development profile. mock-service has no external dependencies in M0.
+spring:
+  config:
+    import:
+      - optional:file:./deploy/.env[.properties]
+      - optional:file:../deploy/.env[.properties]

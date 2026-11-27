@@ -1,0 +1,101 @@
+# Local infrastructure for development: MySQL 8, Redis 7, RocketMQ 5 (namesrv + broker + topic init).
+#
+#   cp deploy/.env.example deploy/.env      # then set real passwords
+#   docker compose -f deploy/docker-compose.yml up -d
+#
+# Services run on the host (mvn spring-boot:run with the "local" profile) and read the same deploy/.env.
+name: marketing-platform
+
+services:
+  mysql:
+    image: mysql:8.0.40
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in deploy/.env}
+      MKT_CAMPAIGN_DB_USERNAME: ${MKT_CAMPAIGN_DB_USERNAME:-mkt_campaign}
+      MKT_CAMPAIGN_DB_PASSWORD: ${MKT_CAMPAIGN_DB_PASSWORD:?set MKT_CAMPAIGN_DB_PASSWORD in deploy/.env}
+      MKT_AUDIENCE_DB_USERNAME: ${MKT_AUDIENCE_DB_USERNAME:-mkt_audience}
+      MKT_AUDIENCE_DB_PASSWORD: ${MKT_AUDIENCE_DB_PASSWORD:?set MKT_AUDIENCE_DB_PASSWORD in deploy/.env}
+      MKT_REACH_DB_USERNAME: ${MKT_REACH_DB_USERNAME:-mkt_reach}
+      MKT_REACH_DB_PASSWORD: ${MKT_REACH_DB_PASSWORD:?set MKT_REACH_DB_PASSWORD in deploy/.env}
+      MKT_MOCK_DB_USERNAME: ${MKT_MOCK_DB_USERNAME:-mkt_mock}
+      MKT_MOCK_DB_PASSWORD: ${MKT_MOCK_DB_PASSWORD:?set MKT_MOCK_DB_PASSWORD in deploy/.env}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+00:00
+    ports:
+      - "${MKT_DB_PORT:-3306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./mysql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --requirepass
+      - ${MKT_REDIS_PASSWORD:?set MKT_REDIS_PASSWORD in deploy/.env}
+    ports:
+      - "${MKT_REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${MKT_REDIS_PASSWORD}
+
+  rocketmq-namesrv:
+    image: apache/rocketmq:5.3.2
+    restart: unless-stopped
+    command: sh mqnamesrv
+    environment:
+      JAVA_OPT_EXT: "-Xms256m -Xmx256m"
+    ports:
+      - "9876:9876"
+
+  rocketmq-broker:
+    image: apache/rocketmq:5.3.2
+    restart: unless-stopped
+    command: sh mqbroker -n rocketmq-namesrv:9876 -c /home/rocketmq/conf/broker.conf
+    environment:
+      JAVA_OPT_EXT: "-Xms512m -Xmx512m"
+    depends_on:
+      - rocketmq-namesrv
+    ports:
+      - "10909:10909"
+      - "10911:10911"
+      - "10912:10912"
+    volumes:
+      # No store volume: message data is disposable locally, and rocketmq-init recreates topics on every start.
+      - ./rocketmq/broker.conf:/home/rocketmq/conf/broker.conf:ro
+
+  # One-shot: creates the topics with their RocketMQ 5 message types (docs/design/04-mq.md section 8).
+  rocketmq-init:
+    image: apache/rocketmq:5.3.2
+    restart: "no"
+    entrypoint: ["sh", "/home/rocketmq/init/init-topics.sh"]
+    environment:
+      NAMESRV_ADDR: rocketmq-namesrv:9876
+      BROKER_ADDR: rocketmq-broker:10911
+    depends_on:
+      - rocketmq-broker
+    volumes:
+      - ./rocketmq/init-topics.sh:/home/rocketmq/init/init-topics.sh:ro
+
+volumes:
+  mysql-data:
+  redis-data:

@@ -1,0 +1,7 @@
+# Local development against deploy/docker-compose.yml.
+# Credentials come from deploy/.env (copy deploy/.env.example); the file is git-ignored.
+spring:
+  config:
+    import:
+      - optional:file:./deploy/.env[.properties]
+      - optional:file:../deploy/.env[.properties]

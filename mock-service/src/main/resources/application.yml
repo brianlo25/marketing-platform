@@ -1,0 +1,39 @@
+server:
+  port: 8089
+  shutdown: graceful
+
+spring:
+  application:
+    name: mock-service
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+
+mkt:
+  id:
+    # mock-service always runs as a single replica and has no Redis, so the worker id is fixed.
+    worker-id: 1023
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,idGenerator
+        liveness:
+          include: livenessState
+  tracing:
+    sampling:
+      probability: 1.0
+  metrics:
+    tags:
+      service: ${spring.application.name}
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs

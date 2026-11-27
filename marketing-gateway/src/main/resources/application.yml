@@ -1,0 +1,41 @@
+server:
+  port: 8080
+  shutdown: graceful
+
+spring:
+  application:
+    name: marketing-gateway
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  data:
+    redis:
+      host: ${MKT_REDIS_HOST:localhost}
+      port: ${MKT_REDIS_PORT:6379}
+      password: ${MKT_REDIS_PASSWORD:}
+      timeout: 500ms
+
+mkt:
+  id:
+    # The gateway does not create entities, so it needs no Snowflake worker id.
+    enabled: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,redis
+        liveness:
+          include: livenessState
+  tracing:
+    sampling:
+      probability: 1.0
+  metrics:
+    tags:
+      service: ${spring.application.name}

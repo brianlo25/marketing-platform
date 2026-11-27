@@ -1,0 +1,74 @@
+# AI 協作記錄
+
+記錄每次與 AI 協作的重點：關鍵指令、決策、修正。
+
+---
+
+## 2026-11-27 — Phase 1-1：PRD 初稿
+
+**指令**：「請依據 CLAUDE.md 幫我開發系統」
+
+**AI 的處理**
+
+- 依 CLAUDE.md 第 2 節的 Gate 規則，先從 Phase 1-1 開始，只產出 `docs/PRD.md`，完成後停下等待審閱，不直接進入設計或實作。
+- 檢查專案現況：只有 Spring Initializr 單模組骨架（Spring Boot 4.2.0），與規定的技術棧不符，記錄為已知問題，M0 處理。
+
+**PRD 的主要決策（都標註為【假設】，待確認）**
+
+- 優先級定義：P0 必做、P1 應做（可延後但要記錄）、P2 只保留擴充點。
+- 活動狀態機：庫存搶完不改變狀態；參與時以開始／結束時間精確判斷，不依賴排程切換的時機。
+- 抽獎：抽中的獎品沒有庫存時視為未中獎，不重抽；未中獎也計入次數。
+- 預算：發放即占用；百分比券以折抵上限計算成本。
+- 人群門檻：audience-service 不可用時 fail-closed。
+- 人群版本：活動在提交審核時鎖定版本或快照；定時任務在排程時鎖定版本。
+- 頻控：全域 3 則／日（不含站內信），各通道另有上限；被擋下的訊息不補發；最終失敗會回補計數。
+- 勿擾：22:00–08:00，只限 Push 與 SMS；預設延後並隨機分散 0–30 分鐘；勿擾檢查放在頻控之前。
+- 歸因：最終點擊、72 小時窗口。
+- 效能目標分「生產」與「本機驗收」兩欄，避免本機資源無法達成生產數字。
+
+**待使用者確認**：PRD 第 10.2 節 Q1–Q14。
+
+---
+
+## 2026-11-27 — Phase 1-2：設計初稿
+
+**指令**：「PRD.md可以，進入下一階段」
+
+**AI 的處理**
+
+- PRD 改為 v1.0（已確認），第 10.2 節 Q1–Q14 全部採用目前假設。
+- 撰寫 `docs/design/` 5 份文件與 ADR 0001–0007，完成後停在設計 Gate。
+
+**主要設計決策**
+
+- **防超賣核心（ADR-0002）**：參與流程用 RocketMQ 交易訊息，Lua 扣減作為本地交易，broker 回查 Redis 扣減流水。原本考慮「先扣減再送 MQ、失敗回補」，但發現 MQ 逾時其實已送達時，回補會造成超賣，因此放棄。
+- **DB→事件（ADR-0001）**：一律用 Outbox；relay 以條件更新取得租約，送 MQ 時不持有 DB 交易（初稿曾寫 `FOR UPDATE SKIP LOCKED`，因為違反「交易內不得發 MQ」而修正）。
+- **排程（ADR-0003）**：任務級用任務表＋掃描；勿擾延後、重試、加購檢查用 RocketMQ 5 定時訊息，另以掃描補償。
+- **DLQ（ADR-0005）**：應用層 `mq_dead_letter` 表，原生 `%DLQ%` topic 預設不可讀、查詢不便。
+- **人群（ADR-0007）**：規則樹只有一份 Java 實作，快照與動態判斷共用，不把規則轉成 SQL。
+- 每個 Consumer Group 只訂閱一個 Topic；交易／定時／一般訊息分開不同 topic。
+- Redis 同一 Lua 會碰到的 key 用 `{campaignId}` hash tag。
+
+**待使用者確認**：設計 README 第 3 節 C1–C9（PRD 釐清）、ADR-0006 新增 JWT 相關依賴。
+
+---
+
+## 2026-11-27 — 設計確認、M0 專案骨架
+
+**指令**：「C1–C9 和 ADR-0006 都同意，進入 M0」
+
+**AI 的處理**
+
+- PRD 升為 v1.1，寫回 C1–C9；ADR 0001–0007 改為「已接受」。
+- 建立 Maven 多模組骨架、common、api、5 個服務、docker-compose、Flyway V1、Actuator probes、統一回應與例外；`mvn clean verify` 通過（30 單元＋25 整合測試）。
+
+**過程中的問題與修正**
+
+- **JVM 無法驗證 Maven Central 憑證**：重試無效（只有已快取的 artifact 看起來正常）。判斷是本機 TLS 攔截，改用 Windows 憑證庫（`MAVEN_OPTS`），不寫進 repo。
+- **Docker 未啟動**：啟動 Docker Desktop。
+- **`@SpringBootTest` 預設關閉 metrics 與 tracing**：測試加上 `@AutoConfigureObservability`，才能驗證 Prometheus 與 traceId。
+- **MySQL 測試容器啟動逾時**：本機 Docker 磁碟 I/O 很慢（初始化 > 4 分鐘），資料目錄改用 tmpfs（約 15 秒）。
+- **服務啟動死結**：thread dump 顯示 worker 租約在 bean 建立期間連 Redis，Lettuce 的延遲指標在 netty 執行緒上延遲查找 tracing bean，雙方搶 singleton 鎖。改為 `SmartLifecycle` 在 singleton 建立完成後取得租約，並記入 ADR-0004。
+- **mock-service（無 Redis）啟動失敗**：`ObjectProvider<StringRedisTemplate>` 的泛型在沒有 Redis 時無法解析；改為每種 worker ID 策略各自一個條件化設定類別，並加上 `FilteredClassLoader` 測試。
+- **回應多出 `success` 欄位**：record 的 `isSuccess()` 被序列化，加上 `@JsonIgnore` 與測試，維持 `{code, message, data, traceId}` 契約。
+- **本機 6379 被原生 Redis 佔用**：不動使用者的程式，改用 compose 的 port 變數。
