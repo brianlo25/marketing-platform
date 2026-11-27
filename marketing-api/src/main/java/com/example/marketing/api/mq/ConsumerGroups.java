@@ -12,6 +12,7 @@ public final class ConsumerGroups {
 
     public static final String AUDIENCE_USER_EVENT = "GID_AUDIENCE_USER_EVENT";
     public static final String AUDIENCE_PARTICIPATION = "GID_AUDIENCE_PARTICIPATION";
+    public static final String AUDIENCE_ES_SYNC = "GID_AUDIENCE_ES_SYNC";
 
     public static final String REACH_USER_EVENT = "GID_REACH_USER_EVENT";
     public static final String REACH_PARTICIPATION = "GID_REACH_PARTICIPATION";
@@ -20,6 +21,7 @@ public final class ConsumerGroups {
     public static final String REACH_DISPATCH = "GID_REACH_DISPATCH";
     public static final String REACH_DELAYED = "GID_REACH_DELAYED";
     public static final String REACH_RECEIPT = "GID_REACH_RECEIPT";
+    public static final String REACH_ES_SYNC = "GID_REACH_ES_SYNC";
 
     private ConsumerGroups() {
     }

@@ -175,3 +175,14 @@
 - campaign 的參與記錄索引列為 P1 延後：MySQL 索引已滿足目前的查詢。
 - PRD 補上每項功能的驗收條件（新版 Phase 1-1 的自我檢查要求）。
 
+**M0、M3 補強的過程**
+
+- ES 映像使用 8.10.4，與 Spring Boot 3.2.12 管理的 Java client 同版；本機已有 8.11.4，但同版較不會遇到 API 差異。
+- ES 8 預設禁止以萬用字元刪除 index（`action.destructive_requires_name`），測試改為逐一刪除；Docker Desktop 磁碟常接近滿，ES 會把 index 設成唯讀，本機與測試都關閉磁碟水位檢查。
+- 共用的 rebuild 執行緒原本註冊成 `ExecutorService` bean，這會讓 Spring Boot 不再建立預設的 `applicationTaskExecutor`；改為由 `EsRebuildService` 自己持有。
+- ES 只納入 health、不納入 readiness：ES 不可用時有降級，不應讓服務被摘除。
+- 有序 ENUM 原本設計成在文件存 rank 欄位；實作時改為依標籤的選項順序換算成值集合查 `terms`，不用多存欄位，自訂的有序 ENUM 也適用（設計文件已更新）。
+- 預估在候選 ≤ 1 萬時改為全部精確判斷，避免中等規模的規則也只得到抽樣估計（PRD 6.9.7、設計文件已更新）。
+- 測試資料的行為日主鍵原本以 XOR 產生，相鄰用戶會撞號；新的規則測試改用自己的遞增 id，不修改共用的 helper（其他測試不受影響）。
+- 平台約定 long 以字串輸出，重建任務的 `processed`、index 的 `documents` 在測試中以字串讀取。
+

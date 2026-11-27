@@ -5,6 +5,7 @@ import com.example.marketing.audience.domain.audience.Audience;
 import com.example.marketing.audience.domain.audience.AudienceRepository;
 import com.example.marketing.audience.domain.audience.AudienceVersion;
 import com.example.marketing.audience.domain.port.AudienceLockKeys;
+import com.example.marketing.audience.domain.rule.CandidateSearch;
 import com.example.marketing.audience.domain.rule.CompiledRule;
 import com.example.marketing.audience.domain.rule.RuleEvaluator;
 import com.example.marketing.audience.domain.rule.UserFacts;
@@ -22,6 +23,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -30,9 +32,11 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
- * Computes PENDING snapshots (docs/design/01-architecture.md section 3.5; ADR-0007): users are read in
- * {@code user_id} pages of 1,000, evaluated in memory with the same {@link RuleEvaluator} as dynamic matching, and
- * members are written in batches of 500. Progress is a heartbeat; a RUNNING snapshot without heartbeat for
+ * Computes PENDING snapshots (docs/design/01-architecture.md section 3.5; ADR-0007, ADR-0009): candidates come
+ * from Elasticsearch (point in time + {@code search_after}, pages of 1,000), their facts are loaded from MySQL and
+ * evaluated in memory with the same {@link RuleEvaluator} as dynamic matching, and members are written in batches
+ * of 500. If Elasticsearch fails, the partial members are cleared and every user is scanned from MySQL instead
+ * (same result, slower). Progress is a heartbeat; a RUNNING snapshot without heartbeat for
  * 5 minutes is reset to PENDING and recomputed from scratch (its partial members are deleted first).
  *
  * <p>Concurrency: the PENDING → RUNNING claim is a conditional update, and each computation holds the
@@ -49,6 +53,7 @@ public class SnapshotWorker {
     private final SnapshotRepository snapshots;
     private final AudienceRepository audiences;
     private final UserFactsLoader factsLoader;
+    private final CandidateSearch candidates;
     private final RuleTrees ruleTrees;
     private final JobLock jobLock;
     private final AudienceLockKeys lockKeys;
@@ -57,12 +62,14 @@ public class SnapshotWorker {
     private final MeterRegistry meterRegistry;
 
     public SnapshotWorker(SnapshotRepository snapshots, AudienceRepository audiences, UserFactsLoader factsLoader,
-                          RuleTrees ruleTrees, JobLock jobLock, AudienceLockKeys lockKeys, Clock clock,
+                          CandidateSearch candidates, RuleTrees ruleTrees, JobLock jobLock,
+                          AudienceLockKeys lockKeys, Clock clock,
                           @Value("${mkt.audience.snapshot.max-size:2000000}") int maxSize,
                           MeterRegistry meterRegistry) {
         this.snapshots = snapshots;
         this.audiences = audiences;
         this.factsLoader = factsLoader;
+        this.candidates = candidates;
         this.ruleTrees = ruleTrees;
         this.jobLock = jobLock;
         this.lockKeys = lockKeys;
@@ -116,35 +123,22 @@ public class SnapshotWorker {
 
             Instant evaluatedAt = clock.instant();
             LocalDate today = BusinessClock.bizDate(evaluatedAt);
-            long cursor = 0;
-            int scanned = 0;
-            int total = 0;
-            while (true) {
-                List<UserFacts> page = factsLoader.page(cursor, PAGE_SIZE, rule.needs(), null, today);
-                if (page.isEmpty()) {
-                    break;
-                }
-                List<Long> members = new ArrayList<>();
-                for (UserFacts facts : page) {
-                    if (RuleEvaluator.matches(rule.root(), facts, evaluatedAt)) {
-                        members.add(facts.userId());
-                    }
-                }
-                total += members.size();
-                if (total > maxSize) {
-                    clearMembers(snapshotId);
-                    fail(snapshotId, AudienceErrorCode.SNAPSHOT_SIZE_EXCEEDED.name() + ": more than " + maxSize
-                            + " members");
-                    return;
-                }
-                snapshots.insertMembers(snapshotId, members);
-                scanned += page.size();
-                cursor = page.get(page.size() - 1).userId();
-                snapshots.progress(snapshotId, scanned, total, now());
-                if (page.size() < PAGE_SIZE) {
-                    break;
-                }
+            Progress progress;
+            try {
+                progress = fromCandidates(snapshotId, rule, evaluatedAt, today);
+            } catch (CandidateSearch.CandidateSearchUnavailableException e) {
+                log.warn("Snapshot {}: Elasticsearch unavailable, scanning MySQL instead: {}", snapshotId,
+                        e.getMessage());
+                meterRegistry.counter("mkt_es_fallback_total", "index", "mkt_user_profile", "operation", "snapshot")
+                        .increment();
+                clearMembers(snapshotId);
+                progress = fromMySql(snapshotId, rule, evaluatedAt, today);
             }
+            if (progress == null) {
+                return;
+            }
+            int total = progress.total();
+            int scanned = progress.scanned();
             Instant finished = now();
             if (!snapshots.complete(snapshotId, total, scanned, finished, Snapshot.expireAt(finished))) {
                 log.warn("Snapshot {} was reset while computing; it will be recomputed", snapshotId);
@@ -161,6 +155,85 @@ public class SnapshotWorker {
         } finally {
             sample.stop(Timer.builder("mkt_audience_snapshot_seconds").register(meterRegistry));
         }
+    }
+
+    /**
+     * Candidates from Elasticsearch, evaluated on MySQL facts.
+     *
+     * @return {@code null} when the snapshot failed (size limit)
+     */
+    private Progress fromCandidates(long snapshotId, CompiledRule rule, Instant evaluatedAt, LocalDate today) {
+        int scanned = 0;
+        int total = 0;
+        try (CandidateSearch.Scan scan = candidates.open(rule.root(), evaluatedAt)) {
+            while (true) {
+                List<Long> page = scan.next(PAGE_SIZE);
+                if (page.isEmpty()) {
+                    break;
+                }
+                List<Long> members = evaluate(rule, factsLoader.load(page, rule.needs(), today).values(), evaluatedAt);
+                total += members.size();
+                if (!write(snapshotId, members, total)) {
+                    return null;
+                }
+                scanned += page.size();
+                snapshots.progress(snapshotId, scanned, total, now());
+            }
+        }
+        return new Progress(scanned, total);
+    }
+
+    /**
+     * Every known user from MySQL in user id pages (ADR-0007), used when Elasticsearch is unavailable.
+     */
+    private Progress fromMySql(long snapshotId, CompiledRule rule, Instant evaluatedAt, LocalDate today) {
+        long cursor = 0;
+        int scanned = 0;
+        int total = 0;
+        while (true) {
+            List<UserFacts> page = factsLoader.page(cursor, PAGE_SIZE, rule.needs(), null, today);
+            if (page.isEmpty()) {
+                break;
+            }
+            List<Long> members = evaluate(rule, page, evaluatedAt);
+            total += members.size();
+            if (!write(snapshotId, members, total)) {
+                return null;
+            }
+            scanned += page.size();
+            cursor = page.get(page.size() - 1).userId();
+            snapshots.progress(snapshotId, scanned, total, now());
+            if (page.size() < PAGE_SIZE) {
+                break;
+            }
+        }
+        return new Progress(scanned, total);
+    }
+
+    private static List<Long> evaluate(CompiledRule rule, Collection<UserFacts> facts, Instant evaluatedAt) {
+        List<Long> members = new ArrayList<>();
+        for (UserFacts user : facts) {
+            if (RuleEvaluator.matches(rule.root(), user, evaluatedAt)) {
+                members.add(user.userId());
+            }
+        }
+        return members;
+    }
+
+    /**
+     * @return {@code false} when the size limit is exceeded (the snapshot is failed and cleared)
+     */
+    private boolean write(long snapshotId, List<Long> members, int total) {
+        if (total > maxSize) {
+            clearMembers(snapshotId);
+            fail(snapshotId, AudienceErrorCode.SNAPSHOT_SIZE_EXCEEDED.name() + ": more than " + maxSize + " members");
+            return false;
+        }
+        snapshots.insertMembers(snapshotId, members);
+        return true;
+    }
+
+    private record Progress(int scanned, int total) {
     }
 
     /**

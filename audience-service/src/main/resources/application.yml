@@ -42,6 +42,12 @@ spring:
           mockUserInternalClient:
             connect-timeout: 1000
             read-timeout: 3000
+  elasticsearch:
+    # read model (CLAUDE.md 6.7); local docker-compose has security off (PRD Q15). With security on, the K8s
+    # Secret sets SPRING_ELASTICSEARCH_USERNAME / SPRING_ELASTICSEARCH_PASSWORD.
+    uris: ${MKT_ES_URIS:http://localhost:9200}
+    connection-timeout: 1s
+    socket-timeout: 5s
   data:
     redis:
       host: ${MKT_REDIS_HOST:localhost}
@@ -58,6 +64,10 @@ rocketmq:
 
 mkt:
   dlq:
+    enabled: true
+  outbox:
+    enabled: true
+  es:
     enabled: true
   audit:
     enabled: true

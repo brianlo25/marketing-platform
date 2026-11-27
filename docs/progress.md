@@ -13,10 +13,24 @@
 | M0 專案骨架 | ✅ 已補 ES（docker-compose、共用 index 管理與重建框架、Testcontainers） |
 | M1 活動 CRUD、狀態機、審核、預熱 | ✅ 完成（不涉及 ES） |
 | M2 參與、扣庫存、冪等、防刷、落庫、對帳、發獎 | ✅ 完成（不涉及 ES） |
-| M3 人群 | 🔄 需補 `mkt_user_profile`、同步、規則樹轉 ES query、ES 預估與快照、重建 |
-| M4–M8 | 未開始（M4 已有部分草稿，暫存在本機，未進版控） |
+| M3 人群 | ✅ 已補 `mkt_user_profile`、同步、規則樹轉 ES query、ES 預估與快照、重建 |
+| M4–M8 | 🔄 M4 進行中（domain 與 persistence 草稿已完成） |
 
 ## 已完成
+
+### M3 補強：人群的 Elasticsearch 讀取模型（2026-11-28）
+
+- **`mkt_user_profile`**（AUD-014）：mapping v1（`dynamic: strict`；屬性、`registerDate`、自訂標籤與近 90 天行為日為 nested）；文件由 MySQL 組成（`UserProfileDocuments`），`_id`＝userId，版本＝讀取時間。
+- **同步**（ADR-0008）：用戶屬性事件、全量同步（每頁一個交易）、行為聚合、自訂標籤值寫入，都在同一交易內寫 outbox `MKT_AUDIENCE_PROFILE_CHANGED {userIds≤500}`；`GID_AUDIENCE_ES_SYNC` 回讀 MySQL 後 bulk 寫入。audience 啟用 outbox。
+- **規則樹轉 ES 查詢**（AUD-015、ADR-0009）：`EsRuleQueryTranslator`（infrastructure）；屬性條件精確翻譯（有序 ENUM 換算成值集合、年齡換算生日區間、新客換算註冊時間＋訂單數、自訂標籤 nested、缺值不成立）；行為條件「至少一次」「沒有」精確，其餘寬鬆（一定是超集合）。
+- **快照**（AUD-007）：PIT＋`search_after` 依 userId 取候選，以 MySQL 資料用同一個 `RuleEvaluator` 判斷；ES 不可用時清除已寫入成員並改為 MySQL 全量掃描。
+- **人數預估**（AUD-009，改為 P0）：精確翻譯直接用 ES `_count`；否則候選 ≤ 1 萬全部判斷、超過則隨機抽 2,000；ES 不可用時退回 MySQL。回應改為 `{estimatedCount, exact, source, candidateCount, sampleSize, elapsedMs}`（取代 `sampled`）。
+- **重建**（AUD-016）：`UserProfileRebuildSource`＋common 的重建框架與 `/api/v1/admin/es/**`；Flyway `V4` 建立 `es_rebuild_job`。
+- **測試**：`mvn clean verify` 通過，共 272 個測試、0 失敗（common 55＋16、gateway 2、campaign 86＋37、audience 33＋31、reach 5、mock 7），約 9 分鐘。
+- **測試基礎修正**：RocketMQ 測試容器在 broker 向 name server 註冊完成前就印出 `boot success`，偶爾造成建立 topic 失敗（campaign 的整合測試因此整批無法啟動）；`createTopic` 改為 30 秒內重試。
+  - `EsRuleQueryIT`：240 位用戶涵蓋各種屬性、缺值、未來生日、2/29 生日、自訂標籤 5 種型別、窗口內外的行為；以真實 ES 驗證 39 條規則（每種運算子、巢狀 AND／OR）：候選一定包含 `RuleEvaluator` 判斷符合的人，精確翻譯時兩者完全相同，並驗證每條規則的 `exact` 標記。
+  - `ProfileIndexSyncIT`：註冊事件、加購事件、標籤寫入都經 MQ 反映到 ES；同一通知送 3 次只有 1 份文件；較舊的讀取（較小版本）被拒絕；刪掉文件後以管理 API 重建，MySQL 的用戶全部回到新 index、別名切到帶時間戳的 index；非 ADMIN 403、別的 index 90012。
+  - `SnapshotIT`：2 萬人快照改走 ES 候選，結果與獨立計算的期望名單相同，評估人數縮小到符合人數；預估 `exact = true`、`source = ES`；新增「ES 不可用」測試：快照與預估退回 MySQL，結果不變。
 
 ### M0 補強：Elasticsearch 基礎（2026-11-28）
 

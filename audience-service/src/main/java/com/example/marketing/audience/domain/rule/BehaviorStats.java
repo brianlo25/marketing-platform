@@ -42,6 +42,19 @@ public final class BehaviorStats {
         return range(type, from, to).values().stream().map(Daily::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
+    /**
+     * Visits every stored day (event type, business day, count, amount), in type and date order.
+     */
+    public void forEachDay(DayVisitor visitor) {
+        byType.forEach((type, days) -> days.forEach((date, daily) ->
+                visitor.visit(type, date, daily.count(), daily.amount())));
+    }
+
+    @FunctionalInterface
+    public interface DayVisitor {
+        void visit(BehaviorEventType type, LocalDate date, long count, BigDecimal amount);
+    }
+
     private NavigableMap<LocalDate, Daily> range(BehaviorEventType type, LocalDate from, LocalDate to) {
         NavigableMap<LocalDate, Daily> days = byType.get(type);
         return days == null ? new TreeMap<>() : days.subMap(from, true, to, true);

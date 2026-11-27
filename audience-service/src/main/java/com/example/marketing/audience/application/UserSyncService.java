@@ -2,6 +2,7 @@ package com.example.marketing.audience.application;
 
 import com.example.marketing.audience.domain.AudienceErrorCode;
 import com.example.marketing.audience.domain.port.AudienceLockKeys;
+import com.example.marketing.audience.domain.port.ProfileChangeNotifier;
 import com.example.marketing.audience.domain.profile.UserProfile;
 import com.example.marketing.audience.domain.profile.UserProfileReader;
 import com.example.marketing.audience.domain.profile.UserProfileRepository;
@@ -44,12 +45,14 @@ public class UserSyncService {
     private final AudienceLockKeys lockKeys;
     private final IdGenerator idGenerator;
     private final AuditLogWriter auditLog;
+    private final ProfileChangeNotifier changes;
     private final TransactionTemplate tx;
     private final Clock clock;
 
     public UserSyncService(UserSyncJobRepository jobs, UserSource source, UserProfileRepository profiles,
                            UserProfileReader profileCache, JobLock jobLock, AudienceLockKeys lockKeys,
-                           IdGenerator idGenerator, AuditLogWriter auditLog, TransactionTemplate tx, Clock clock) {
+                           IdGenerator idGenerator, AuditLogWriter auditLog, ProfileChangeNotifier changes,
+                           TransactionTemplate tx, Clock clock) {
         this.jobs = jobs;
         this.source = source;
         this.profiles = profiles;
@@ -58,6 +61,7 @@ public class UserSyncService {
         this.lockKeys = lockKeys;
         this.idGenerator = idGenerator;
         this.auditLog = auditLog;
+        this.changes = changes;
         this.tx = tx;
         this.clock = clock;
     }
@@ -101,8 +105,14 @@ public class UserSyncService {
             while (true) {
                 UserSource.Page page = fetch(cursor);
                 Instant now = now();
+                // one transaction per page, so the read-model notice commits with the profiles (ADR-0008)
+                tx.executeWithoutResult(status -> {
+                    for (UserProfile user : page.users()) {
+                        profiles.upsertRegistered(user, now);
+                    }
+                    changes.changed(page.users().stream().map(UserProfile::userId).toList());
+                });
                 for (UserProfile user : page.users()) {
-                    profiles.upsertRegistered(user, now);
                     profileCache.evict(user.userId());
                     cursor = Math.max(cursor, user.userId());
                 }

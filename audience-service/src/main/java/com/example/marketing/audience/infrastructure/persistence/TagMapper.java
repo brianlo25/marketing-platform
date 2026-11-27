@@ -26,6 +26,9 @@ public interface TagMapper {
 
     int deleteValues(@Param("tagCode") String tagCode, @Param("userIds") Collection<Long> userIds);
 
+    /** Every custom tag value of the users (read-model documents). */
+    List<UserTagValuePO> findAllValues(@Param("userIds") Collection<Long> userIds);
+
     List<UserTagValuePO> findValues(@Param("userIds") Collection<Long> userIds,
                                     @Param("tagCodes") Collection<String> tagCodes);
 

@@ -262,7 +262,7 @@
 | GET | `/api/v1/admin/snapshots/{snapshotId}/members` | OPERATOR | 成員，游標分頁 | AUD-007 |
 | POST | `/api/v1/admin/audiences/{id}/match` | OPERATOR | 除錯用：`{userIds[≤100], versionNo?, snapshotId?}` | AUD-008 |
 
-**人數預估**（PRD 6.9.7、ADR-0009）：`source = ES` 時，規則可精確轉成 ES 查詢則回傳 `_count`（`exact = true`）；否則 `candidateCount` 為 ES 候選數，再隨機抽 2,000 個候選以 MySQL 資料精確判斷，`estimatedCount = round(candidateCount × 命中率)`（`exact = false`）。ES 不可用時 `source = MYSQL`：10 萬人規模以全量計算（`exact = true`）；用戶數超過 20 萬時以 `MOD(user_id, k)` 抽樣約 2 萬人推估（`exact = false`）。`estimatedCount`、`candidateCount` 是 long，依共通約定以字串輸出。
+**人數預估**（PRD 6.9.7、ADR-0009）：`source = ES` 時，規則可精確轉成 ES 查詢則回傳 `_count`（`exact = true`）；否則 `candidateCount` 為 ES 候選數：候選 ≤ 10,000 時全部以 MySQL 資料精確判斷（`exact = true`），超過時隨機抽 2,000 個候選，`estimatedCount = round(candidateCount × 命中率)`（`exact = false`）。ES 不可用時 `source = MYSQL`：10 萬人規模以全量計算（`exact = true`）；用戶數超過 20 萬時以 `MOD(user_id, k)` 抽樣約 2 萬人推估（`exact = false`）。`estimatedCount`、`candidateCount` 是 long，依共通約定以字串輸出。
 
 **其他說明**
 

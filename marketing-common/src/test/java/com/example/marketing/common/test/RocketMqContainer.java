@@ -54,14 +54,30 @@ public class RocketMqContainer extends GenericContainer<RocketMqContainer> {
      * Creates a topic with its RocketMQ 5 message type ({@code NORMAL}, {@code TRANSACTION}, {@code DELAY}).
      */
     public void createTopic(String topic, String messageType) {
-        try {
-            Container.ExecResult result = execInContainer("sh", "-c",
-                    "sh mqadmin updateTopic -n localhost:" + NAMESRV_PORT + " -c DefaultCluster -t " + topic
-                            + " -r 4 -w 4 -a +message.type=" + messageType);
-            if (result.getExitCode() != 0 || !result.getStdout().contains("success")) {
+        // "boot success" can be logged before the broker has registered with the name server; retry until it has
+        long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        while (true) {
+            Container.ExecResult result = exec("sh mqadmin updateTopic -n localhost:" + NAMESRV_PORT
+                    + " -c DefaultCluster -t " + topic + " -r 4 -w 4 -a +message.type=" + messageType);
+            if (result.getExitCode() == 0 && result.getStdout().contains("success")) {
+                return;
+            }
+            if (System.nanoTime() > deadline) {
                 throw new IllegalStateException("Cannot create topic " + topic + ": " + result.getStdout()
                         + result.getStderr());
             }
+            try {
+                Thread.sleep(1000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
+    private Container.ExecResult exec(String command) {
+        try {
+            return execInContainer("sh", "-c", command);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         } catch (InterruptedException e) {

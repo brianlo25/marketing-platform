@@ -52,6 +52,22 @@ class SnapshotIT extends IntegrationTestBase {
     private JdbcTemplate jdbc;
     @Autowired
     private SnapshotWorker worker;
+    @Autowired
+    private com.example.marketing.audience.domain.snapshot.SnapshotRepository snapshotRepository;
+    @Autowired
+    private com.example.marketing.audience.domain.audience.AudienceRepository audienceRepository;
+    @Autowired
+    private com.example.marketing.audience.domain.rule.UserFactsLoader factsLoader;
+    @Autowired
+    private com.example.marketing.audience.application.RuleTrees ruleTrees;
+    @Autowired
+    private com.example.marketing.common.lock.JobLock jobLock;
+    @Autowired
+    private com.example.marketing.audience.domain.port.AudienceLockKeys lockKeys;
+    @Autowired
+    private io.micrometer.core.instrument.MeterRegistry meterRegistry;
+    @Autowired
+    private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     private Api api;
     private String targetCity;
@@ -102,6 +118,7 @@ class SnapshotIT extends IntegrationTestBase {
             }
         }
         assertThat(expected).hasSizeGreaterThan(100);
+        indexUsers(java.util.stream.LongStream.range(base, base + USERS).boxed().toList());
     }
 
     private Map<String, Object> rule() {
@@ -168,10 +185,12 @@ class SnapshotIT extends IntegrationTestBase {
         Response done = snapshot(snapshotId);
         assertThat(done.<String>read("$.data.status")).isEqualTo("COMPLETED");
         assertThat(done.<Integer>read("$.data.totalCount")).isEqualTo(expected.size());
-        assertThat(done.<Integer>read("$.data.scannedUsers")).isGreaterThanOrEqualTo(USERS);
+        // the rule translates exactly, so Elasticsearch narrows the evaluation to the matching users (ADR-0009)
+        assertThat(done.<Integer>read("$.data.scannedUsers")).isGreaterThanOrEqualTo(expected.size())
+                .isLessThan(USERS);
         assertThat(done.<String>read("$.data.expireAt")).isNotNull();
         assertThat(allMembers(snapshotId)).isEqualTo(expected);
-        // PRD 7.1 local target is 100,000 users within 2 minutes; this run scans at least 20,000
+        // PRD 7.1 local target is 100,000 users within 2 minutes
         assertThat(elapsedMs).isLessThan(60_000);
 
         // the estimate uses the same evaluator, so it agrees with the snapshot
@@ -179,7 +198,8 @@ class SnapshotIT extends IntegrationTestBase {
                 Map.of("ruleTree", rule()));
         assertThat(estimate.<String>read("$.data.estimatedCount")).as("long is written as a string")
                 .isEqualTo(Integer.toString(expected.size()));
-        assertThat(estimate.<Boolean>read("$.data.sampled")).isFalse();
+        assertThat(estimate.<Boolean>read("$.data.exact")).isTrue();
+        assertThat(estimate.<String>read("$.data.source")).isEqualTo("ES");
 
         Response detail = api.operator(HttpMethod.GET, "/api/v1/admin/audiences/" + audienceId, null);
         assertThat(detail.<String>read("$.data.audience.latestSnapshotId")).isEqualTo(snapshotId);
@@ -200,6 +220,53 @@ class SnapshotIT extends IntegrationTestBase {
         assertThat(allMembers(snapshotId)).isEqualTo(expected);
         assertThat(api.operator(HttpMethod.GET, "/api/v1/admin/audiences/" + audienceId, null)
                 .<String>read("$.data.audience.latestSnapshotId")).isEqualTo(second);
+    }
+
+    @Test
+    void fallsBackToMySqlWhenElasticsearchIsUnavailable() {
+        com.example.marketing.audience.domain.rule.CandidateSearch down = new DownCandidateSearch();
+        SnapshotWorker fallback = new SnapshotWorker(snapshotRepository, audienceRepository, factsLoader, down,
+                ruleTrees, jobLock, lockKeys, java.time.Clock.systemUTC(), 2_000_000, meterRegistry);
+        String snapshotId = requestSnapshot(createStatic(rule()));
+
+        while (fallback.runOnce() > 0) {
+            // also drains snapshots other tests left pending
+        }
+
+        Response done = snapshot(snapshotId);
+        assertThat(done.<String>read("$.data.status")).isEqualTo("COMPLETED");
+        assertThat(done.<Integer>read("$.data.scannedUsers")).as("full MySQL scan").isGreaterThanOrEqualTo(USERS);
+        assertThat(allMembers(snapshotId)).isEqualTo(expected);
+
+        var estimate = new com.example.marketing.audience.application.EstimateService(ruleTrees, factsLoader, down,
+                meterRegistry, java.time.Clock.systemUTC()).estimate(objectMapper.convertValue(rule(),
+                com.example.marketing.audience.domain.rule.RawRuleNode.class));
+        assertThat(estimate.source()).isEqualTo(com.example.marketing.audience.application.EstimateService.Source.MYSQL);
+        assertThat(estimate.exact()).isTrue();
+        assertThat(estimate.estimatedCount()).isEqualTo(expected.size());
+    }
+
+    /** Elasticsearch is down. */
+    private static final class DownCandidateSearch implements com.example.marketing.audience.domain.rule.CandidateSearch {
+
+        @Override
+        public Scan open(com.example.marketing.audience.domain.rule.RuleNode rule, Instant now) {
+            throw down();
+        }
+
+        @Override
+        public Count count(com.example.marketing.audience.domain.rule.RuleNode rule, Instant now) {
+            throw down();
+        }
+
+        @Override
+        public List<Long> sample(com.example.marketing.audience.domain.rule.RuleNode rule, Instant now, int size) {
+            throw down();
+        }
+
+        private static CandidateSearchUnavailableException down() {
+            return new CandidateSearchUnavailableException("connection refused", null);
+        }
     }
 
     @Test

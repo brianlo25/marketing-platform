@@ -57,6 +57,14 @@
         <foreach collection="tagCodes" item="t" open="(" separator="," close=")">#{t}</foreach>
     </select>
 
+    <select id="findAllValues" resultType="com.example.marketing.audience.infrastructure.persistence.UserTagValuePO">
+        SELECT user_id, tag_code, value_string, value_number, value_bool, value_date
+        FROM user_tag_value
+        WHERE user_id IN
+        <foreach collection="userIds" item="u" open="(" separator="," close=")">#{u}</foreach>
+        ORDER BY user_id, tag_code
+    </select>
+
     <select id="findValuesOfUser" resultType="com.example.marketing.audience.infrastructure.persistence.UserTagValuePO">
         SELECT user_id, tag_code, value_string, value_number, value_bool, value_date, created_at, updated_at
         FROM user_tag_value WHERE user_id = #{userId} ORDER BY tag_code

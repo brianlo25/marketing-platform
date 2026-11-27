@@ -156,13 +156,14 @@ public class AdminAudienceController {
         return ApiResponse.ok(audiences.references(id).stream().map(mapper::toResponse).toList());
     }
 
-    @Operation(summary = "Estimate the size of an unsaved rule tree", description = "Exact up to 200,000 users, "
-            + "otherwise a MOD(user_id, k) sample of about 20,000.")
+    @Operation(summary = "Estimate the size of an unsaved rule tree", description = "Elasticsearch count when the "
+            + "rule translates exactly, otherwise candidates evaluated on MySQL data (all up to 10,000, else a "
+            + "2,000 sample). Without Elasticsearch: MySQL, exact up to 200,000 users.")
     @PostMapping("/audiences/estimate")
     public ApiResponse<EstimateResponse> estimate(@Valid @RequestBody EstimateRequest request) {
         Estimate estimate = estimates.estimate(request.ruleTree());
-        return ApiResponse.ok(new EstimateResponse(estimate.estimatedCount(), estimate.sampled(),
-                estimate.sampleSize(), estimate.elapsedMs()));
+        return ApiResponse.ok(new EstimateResponse(estimate.estimatedCount(), estimate.exact(),
+                estimate.source().name(), estimate.candidateCount(), estimate.sampleSize(), estimate.elapsedMs()));
     }
 
     @Operation(summary = "Create a STATIC audience from a CSV of user ids", description = "One id per line, at "

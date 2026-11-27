@@ -1,11 +1,12 @@
 package com.example.marketing.audience.application;
 
 import com.example.marketing.audience.domain.AudienceErrorCode;
+import com.example.marketing.audience.domain.port.ProfileChangeNotifier;
 import com.example.marketing.audience.domain.tag.TagCategory;
 import com.example.marketing.audience.domain.tag.TagDataType;
 import com.example.marketing.audience.domain.tag.TagDefinition;
-import com.example.marketing.audience.domain.tag.TagRepository;
 import com.example.marketing.audience.domain.tag.TagRepository.UserTagValue;
+import com.example.marketing.audience.domain.tag.TagRepository;
 import com.example.marketing.audience.domain.tag.TagSource;
 import com.example.marketing.audience.domain.tag.TagStatus;
 import com.example.marketing.audience.domain.tag.TagValues;
@@ -38,14 +39,16 @@ public class TagService {
     private final TagCatalogProvider catalog;
     private final IdGenerator idGenerator;
     private final AuditLogWriter auditLog;
+    private final ProfileChangeNotifier changes;
     private final TransactionTemplate tx;
 
     public TagService(TagRepository tags, TagCatalogProvider catalog, IdGenerator idGenerator,
-                      AuditLogWriter auditLog, TransactionTemplate tx) {
+                      AuditLogWriter auditLog, ProfileChangeNotifier changes, TransactionTemplate tx) {
         this.tags = tags;
         this.catalog = catalog;
         this.idGenerator = idGenerator;
         this.auditLog = auditLog;
+        this.changes = changes;
         this.tx = tx;
     }
 
@@ -173,6 +176,7 @@ public class TagService {
         }
         tx.executeWithoutResult(s -> {
             tags.writeValues(tag, typed);
+            changes.changed(typed.stream().map(UserTagValue::userId).toList());
             auditLog.write(admin, "TAG_VALUES_WRITE", RESOURCE_TYPE, code, Map.of("count", typed.size()));
         });
         return typed.size();

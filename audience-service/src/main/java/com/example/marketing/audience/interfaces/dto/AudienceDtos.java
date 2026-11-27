@@ -67,7 +67,12 @@ public final class AudienceDtos {
     public record EstimateRequest(@NotNull RawRuleNode ruleTree) {
     }
 
-    public record EstimateResponse(long estimatedCount, boolean sampled, int sampleSize, long elapsedMs) {
+    /**
+     * @param source         {@code ES} or {@code MYSQL} (Elasticsearch unavailable)
+     * @param candidateCount Elasticsearch candidates, or the number of users when the source is MySQL
+     */
+    public record EstimateResponse(long estimatedCount, boolean exact, String source, long candidateCount,
+                                   int sampleSize, long elapsedMs) {
     }
 
     public record MatchRequest(@NotNull @Size(min = 1, max = 100) List<Long> userIds, Integer versionNo,

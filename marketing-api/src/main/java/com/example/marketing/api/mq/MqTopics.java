@@ -23,6 +23,10 @@ public final class MqTopics {
     public static final String REACH_DELAYED = "MKT_REACH_DELAYED";
     /** Delivery / open / click receipts. NORMAL. */
     public static final String REACH_RECEIPT = "MKT_REACH_RECEIPT";
+    /** Users whose audience data changed; refreshes {@code mkt_user_profile}. NORMAL, via outbox (ADR-0008). */
+    public static final String AUDIENCE_PROFILE_CHANGED = "MKT_AUDIENCE_PROFILE_CHANGED";
+    /** Reach messages whose state changed; refreshes {@code mkt_reach_record}. NORMAL, via outbox (ADR-0008). */
+    public static final String REACH_RECORD_CHANGED = "MKT_REACH_RECORD_CHANGED";
 
     private MqTopics() {
     }

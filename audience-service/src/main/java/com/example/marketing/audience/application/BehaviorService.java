@@ -1,6 +1,7 @@
 package com.example.marketing.audience.application;
 
 import com.example.marketing.audience.domain.behavior.BehaviorRepository;
+import com.example.marketing.audience.domain.port.ProfileChangeNotifier;
 import com.example.marketing.audience.domain.profile.UserProfileReader;
 import com.example.marketing.audience.domain.profile.UserProfileRepository;
 import com.example.marketing.audience.domain.tag.BehaviorEventType;
@@ -10,6 +11,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -26,16 +28,18 @@ public class BehaviorService {
     private final UserProfileRepository profiles;
     private final UserProfileReader profileCache;
     private final MqConsumerSupport consumerSupport;
+    private final ProfileChangeNotifier changes;
     private final TransactionTemplate tx;
     private final Clock clock;
 
     public BehaviorService(BehaviorRepository behavior, UserProfileRepository profiles,
-                           UserProfileReader profileCache, MqConsumerSupport consumerSupport, TransactionTemplate tx,
-                           Clock clock) {
+                           UserProfileReader profileCache, MqConsumerSupport consumerSupport,
+                           ProfileChangeNotifier changes, TransactionTemplate tx, Clock clock) {
         this.behavior = behavior;
         this.profiles = profiles;
         this.profileCache = profileCache;
         this.consumerSupport = consumerSupport;
+        this.changes = changes;
         this.tx = tx;
         this.clock = clock;
     }
@@ -60,6 +64,7 @@ public class BehaviorService {
                     && !profiles.recordPaidOrder(userId, occurredAt.truncatedTo(ChronoUnit.MILLIS), now)) {
                 throw new UnknownUserException(userId);
             }
+            changes.changed(List.of(userId));
             return true;
         });
         if (Boolean.TRUE.equals(recorded) && type == BehaviorEventType.ORDER_PAID) {

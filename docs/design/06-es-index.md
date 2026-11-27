@@ -117,7 +117,6 @@ sequenceDiagram
 |---|---|---|---|
 | `userId` | `long` | `user_profile.user_id` | 排序與 `search_after` 用 |
 | `memberLevel` | `keyword` | `member_level` | |
-| `memberLevelRank` | `byte` | 由 `member_level` 計算（NORMAL 0 … PLATINUM 3） | 有序比較（`GT`、`GTE`…） |
 | `gender` | `keyword` | `gender` | |
 | `birthDate` | `date`（`yyyy-MM-dd`） | `birth_date` | 年齡在查詢時換算成生日區間 |
 | `city` | `keyword` | `city` | |
@@ -147,7 +146,7 @@ sequenceDiagram
 |---|---|---|
 | `AND` | `bool.filter[子查詢]` | 全部子節點精確時 |
 | `OR` | `bool.should[子查詢]`、`minimum_should_match: 1` | 全部子節點精確時 |
-| `member_level` EQ／IN／GT／GTE／LT／LTE／BETWEEN | `term`／`terms` `memberLevel`；有序比較用 `range` `memberLevelRank` | ✓ |
+| `member_level` EQ／IN／GT／GTE／LT／LTE | `terms` `memberLevel`；有序比較先依標籤的選項順序換算成符合的值集合（例：`GTE GOLD` → `[GOLD, PLATINUM]`），自訂的有序 ENUM 同理 | ✓ |
 | `NE`／`NOT_IN`（任何屬性） | `bool{filter: exists(欄位), must_not: term(s)}`（缺值不成立） | ✓ |
 | `gender`、`city` | `term`／`terms` | ✓ |
 | `age` | 換算成 `birthDate` 區間（以台北的今天計算：`age ≥ N` ⇔ `birthDate ≤ 今天 − N 年`；小數門檻取整），並排除未來的生日 | ✓ |
@@ -167,7 +166,7 @@ sequenceDiagram
 | 用途 | 做法 |
 |---|---|
 | 靜態快照（AUD-007） | PIT＋`search_after`（排序 `userId` 升冪，每頁 1,000，只取 `userId`）→ 以 MySQL 載入該頁的 `UserFacts` → `RuleEvaluator` 判斷 → 寫成員。ES 失敗時清除已寫入的成員並改用 MySQL 全量掃描重算 |
-| 人數預估（AUD-009） | 精確翻譯：`_count`；寬鬆翻譯：`_count` ＝ 候選數 C，再以 `function_score.random_score` 抽 2,000 個候選，用 MySQL 資料精確判斷得到命中率 r，回傳 `round(C × r)`，`exact = false`。ES 不可用時使用 MySQL 抽樣（M3 原有做法） |
+| 人數預估（AUD-009） | 精確翻譯：`_count`；寬鬆翻譯：候選數 C ≤ 10,000 時全部以 MySQL 資料精確判斷（`exact = true`），否則以 `function_score.random_score` 抽 2,000 個候選得到命中率 r，回傳 `round(C × r)`（`exact = false`）。ES 不可用時使用 MySQL（20 萬人以下全量，否則抽樣） |
 | 動態判斷、eligibility | 不使用 ES |
 
 ### 1.5 Mapping（`resources/es/mkt_user_profile.json` 摘要）
@@ -181,7 +180,6 @@ sequenceDiagram
     "properties": {
       "userId": { "type": "long" },
       "memberLevel": { "type": "keyword" },
-      "memberLevelRank": { "type": "byte" },
       "gender": { "type": "keyword" },
       "birthDate": { "type": "date", "format": "yyyy-MM-dd" },
       "city": { "type": "keyword" },
