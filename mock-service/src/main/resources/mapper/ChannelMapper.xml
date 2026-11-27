@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.mock.channel.ChannelMapper">
+
+    <select id="findConfig" resultType="com.example.marketing.mock.channel.ChannelConfig">
+        SELECT channel, latency_ms, failure_rate, delivery_failure_rate, qps_limit, receipt_max_delay_ms, updated_at
+        FROM mock_channel_config WHERE channel = #{channel}
+    </select>
+
+    <update id="updateConfig">
+        UPDATE mock_channel_config
+        SET latency_ms = #{latencyMs}, failure_rate = #{failureRate}, delivery_failure_rate = #{deliveryFailureRate},
+            qps_limit = #{qpsLimit}, receipt_max_delay_ms = #{receiptMaxDelayMs}, updated_at = #{updatedAt}
+        WHERE channel = #{channel}
+    </update>
+
+    <insert id="insertIgnore">
+        INSERT IGNORE INTO mock_channel_record (id, channel, message_id, provider_msg_id, recipient, title, content,
+                                                link, result, delivery_result, created_at)
+        VALUES (#{id}, #{channel}, #{messageId}, #{providerMsgId}, #{recipient}, #{title}, #{content}, #{link},
+                #{result}, #{deliveryResult}, #{createdAt})
+    </insert>
+
+    <select id="findRecord" resultType="com.example.marketing.mock.channel.ChannelRecord">
+        SELECT id, channel, message_id, provider_msg_id, recipient, title, content, link, result, delivery_result,
+               created_at
+        FROM mock_channel_record WHERE channel = #{channel} AND message_id = #{messageId}
+    </select>
+
+    <update id="updateDelivery">
+        UPDATE mock_channel_record SET delivery_result = #{deliveryResult} WHERE id = #{id}
+    </update>
+
+    <select id="findRecords" resultType="com.example.marketing.mock.channel.ChannelRecord">
+        SELECT id, channel, message_id, provider_msg_id, recipient, title, content, link, result, delivery_result,
+               created_at
+        FROM mock_channel_record WHERE channel = #{channel}
+        <if test="messageId != null">AND message_id = #{messageId}</if>
+        ORDER BY created_at DESC, id DESC LIMIT #{limit}
+    </select>
+
+    <select id="countRecords" resultType="int">
+        SELECT COUNT(*) FROM mock_channel_record WHERE channel = #{channel}
+    </select>
+</mapper>

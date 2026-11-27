@@ -28,6 +28,11 @@
         WHERE id = #{id}
     </update>
 
+    <select id="findByIds" resultType="com.example.marketing.mock.user.MockUser">
+        SELECT <include refid="columns"/> FROM mock_user WHERE id IN
+        <foreach collection="ids" item="i" open="(" separator="," close=")">#{i}</foreach>
+    </select>
+
     <select id="findPage" resultType="com.example.marketing.mock.user.MockUser">
         SELECT <include refid="columns"/> FROM mock_user WHERE id &gt; #{afterId} ORDER BY id LIMIT #{limit}
     </select>

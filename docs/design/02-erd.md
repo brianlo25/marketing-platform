@@ -589,6 +589,7 @@ erDiagram
 | `id` | BIGINT PK | |
 | `execution_id` | BIGINT | |
 | `shard_no` | INT | 從 1 起算 |
+| `start_after` | BIGINT NULL | 讀取這一片時的快照游標（不含），暫停後繼續時以它從快照重建用戶清單 |
 | `user_count` | INT | |
 | `status` | VARCHAR(16) | `PENDING`、`DONE`、`SUSPENDED`（暫停中，P1） |
 | `processed_at` | DATETIME(3) NULL | |
@@ -596,7 +597,7 @@ erDiagram
 
 索引：`uk_execution_shard (execution_id, shard_no)`、`idx_execution_status (execution_id, status)`。
 
-> 分片的用戶 ID 清單只放在 MQ 訊息與 outbox payload 中，不另外存表；需要重送時由 outbox 記錄或快照游標重建。
+> 分片的用戶 ID 清單只放在 MQ 訊息與 outbox payload 中，不另外存表；暫停後繼續時以 `start_after`＋`user_count` 從快照重建。
 
 ### 3.5 `reach_message` 觸達訊息
 
@@ -685,9 +686,9 @@ erDiagram
 | `mock_user` | `id`(PK，userId)、`nickname`、`phone`、`email`、`push_token`、`member_level`、`gender`、`birth_date`、`city`、`register_at`、`marketing_consent_sms`、`marketing_consent_email`、共通欄位 | `idx_register_at` |
 | `mock_order` | `id`、`user_id`、`amount`、`coupon_ids`(JSON)、`paid_at`、`created_at` | `idx_user_paid (user_id, paid_at)` |
 | `mock_channel_record` | `id`、`channel`、`message_id`、`recipient`（遮罩後）、`title`、`content`、`result`(`ACCEPTED`／`REJECTED`)、`delivery_result`、`created_at` | `uk_channel_message (channel, message_id)`、`idx_created` |
-| `mock_channel_config` | `channel`(PK)、`latency_ms`、`failure_rate`、`delivery_failure_rate`、`qps_limit`、`updated_at` | — |
+| `mock_channel_config` | `channel`(PK)、`latency_ms`、`failure_rate`、`delivery_failure_rate`、`qps_limit`、`receipt_max_delay_ms`、`updated_at` | — |
 
-> mock-service 是模擬元件，`mock_channel_config` 以通道代碼為主鍵（固定 4 筆），是本文件中唯一不使用 Snowflake 主鍵的表。
+> mock-service 是模擬元件，`mock_channel_config` 以通道代碼為主鍵（固定 3 筆：`APP_PUSH`、`SMS`、`EMAIL`；`IN_APP` 是平台內部通道），是本文件中唯一不使用 Snowflake 主鍵的表。
 
 ---
 

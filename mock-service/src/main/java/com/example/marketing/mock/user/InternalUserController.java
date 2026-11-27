@@ -49,6 +49,20 @@ public class InternalUserController {
                 more ? items.get(items.size() - 1).getId().toString() : null));
     }
 
+    @Operation(summary = "Contact details of up to 500 users", description = "Unknown ids are left out.")
+    @org.springframework.web.bind.annotation.PostMapping("/contacts")
+    public ApiResponse<List<com.example.marketing.api.user.UserContact>> contacts(
+            @org.springframework.web.bind.annotation.RequestBody com.example.marketing.api.user.UserContactsRequest request) {
+        if (request == null || request.userIds() == null || request.userIds().isEmpty()
+                || request.userIds().size() > com.example.marketing.api.user.UserContactsRequest.MAX_USERS) {
+            throw new BizException(CommonErrorCode.BAD_REQUEST, "userIds: 1-500 ids");
+        }
+        return ApiResponse.ok(mapper.findByIds(request.userIds()).stream()
+                .map(u -> new com.example.marketing.api.user.UserContact(u.getId(), u.getNickname(), u.getPhone(),
+                        u.getEmail(), u.getPushToken(), u.isMarketingConsentSms(), u.isMarketingConsentEmail()))
+                .toList());
+    }
+
     private static UserProfileEvent toEvent(MockUser user) {
         return new UserProfileEvent(user.getId(), user.getRegisterAt(), user.getMemberLevel(), user.getGender(),
                 user.getBirthDate(), user.getCity(), user.getUpdatedAt());

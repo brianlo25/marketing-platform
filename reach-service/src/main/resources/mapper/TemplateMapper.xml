@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.reach.infrastructure.persistence.TemplateMapper">
+
+    <sql id="columns">
+        id, name, channel, title, content, link, variables, status, created_by, created_at, updated_at, version
+    </sql>
+
+    <insert id="insert">
+        INSERT INTO message_template (<include refid="columns"/>, deleted)
+        VALUES (#{id}, #{name}, #{channel}, #{title}, #{content}, #{link}, #{variables}, #{status}, #{createdBy},
+                #{createdAt}, #{updatedAt}, 0, 0)
+    </insert>
+
+    <update id="update">
+        UPDATE message_template
+        SET name = #{t.name}, title = #{t.title}, content = #{t.content}, link = #{t.link},
+            variables = #{t.variables}, status = #{t.status}, updated_at = #{t.updatedAt}, version = version + 1
+        WHERE id = #{t.id} AND version = #{expectedVersion} AND deleted = 0
+    </update>
+
+    <update id="markDeleted">
+        UPDATE message_template SET deleted = 1, updated_at = #{now}, version = version + 1
+        WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0
+    </update>
+
+    <select id="findById" resultType="com.example.marketing.reach.infrastructure.persistence.TemplatePO">
+        SELECT <include refid="columns"/> FROM message_template WHERE id = #{id} AND deleted = 0
+    </select>
+
+    <sql id="searchWhere">
+        WHERE deleted = 0
+        <if test="channel != null">AND channel = #{channel}</if>
+        <if test="keyword != null">AND name LIKE CONCAT('%', #{keyword}, '%') ESCAPE '!'</if>
+    </sql>
+
+    <select id="search" resultType="com.example.marketing.reach.infrastructure.persistence.TemplatePO">
+        SELECT <include refid="columns"/> FROM message_template
+        <include refid="searchWhere"/>
+        ORDER BY created_at DESC, id DESC LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="count" resultType="int">
+        SELECT COUNT(*) FROM message_template <include refid="searchWhere"/>
+    </select>
+</mapper>

@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.reach.infrastructure.persistence.ExecutionMapper">
+
+    <sql id="columns">
+        id, task_id, status, snapshot_id, target_count, shard_total, shard_done, dispatch_cursor, dispatch_finished,
+        error_message, started_at, finished_at, created_at, updated_at, version
+    </sql>
+
+    <sql id="shardColumns">
+        id, execution_id, shard_no, start_after, user_count, status, processed_at, created_at
+    </sql>
+
+    <insert id="insert">
+        INSERT INTO reach_execution (<include refid="columns"/>)
+        VALUES (#{id}, #{taskId}, #{status}, #{snapshotId}, #{targetCount}, #{shardTotal}, #{shardDone},
+                #{dispatchCursor}, #{dispatchFinished}, #{errorMessage}, #{startedAt}, #{finishedAt}, #{createdAt},
+                #{updatedAt}, 0)
+    </insert>
+
+    <!-- shard_done is left out: shard consumers increment it concurrently -->
+    <update id="update">
+        UPDATE reach_execution
+        SET status = #{e.status}, snapshot_id = #{e.snapshotId}, target_count = #{e.targetCount},
+            shard_total = #{e.shardTotal}, dispatch_cursor = #{e.dispatchCursor},
+            dispatch_finished = #{e.dispatchFinished}, error_message = #{e.errorMessage},
+            finished_at = #{e.finishedAt}, updated_at = #{e.updatedAt}, version = version + 1
+        WHERE id = #{e.id} AND version = #{expectedVersion}
+    </update>
+
+    <select id="findById" resultType="com.example.marketing.reach.infrastructure.persistence.ExecutionPO">
+        SELECT <include refid="columns"/> FROM reach_execution WHERE id = #{id}
+    </select>
+
+    <select id="findByTaskId" resultType="com.example.marketing.reach.infrastructure.persistence.ExecutionPO">
+        SELECT <include refid="columns"/> FROM reach_execution WHERE task_id = #{taskId}
+    </select>
+
+    <select id="findByStatus" resultType="com.example.marketing.reach.infrastructure.persistence.ExecutionPO">
+        SELECT <include refid="columns"/> FROM reach_execution WHERE status = #{status}
+        ORDER BY created_at, id LIMIT #{limit}
+    </select>
+
+    <select id="findCompletable" resultType="com.example.marketing.reach.infrastructure.persistence.ExecutionPO">
+        SELECT <include refid="columns"/> FROM reach_execution
+        WHERE status = 'RUNNING' AND dispatch_finished = 1 AND shard_done &gt;= shard_total
+        ORDER BY created_at, id LIMIT #{limit}
+    </select>
+
+    <select id="findResumable" resultType="long">
+        SELECT DISTINCT s.execution_id
+        FROM reach_shard s
+        JOIN reach_execution e ON e.id = s.execution_id
+        JOIN reach_task t ON t.id = e.task_id
+        WHERE s.status = 'SUSPENDED' AND t.status = 'RUNNING'
+        LIMIT #{limit}
+    </select>
+
+    <update id="incrementShardDone">
+        UPDATE reach_execution SET shard_done = shard_done + 1, updated_at = #{now} WHERE id = #{id}
+    </update>
+
+    <insert id="insertShard">
+        INSERT INTO reach_shard (<include refid="shardColumns"/>, updated_at, version)
+        VALUES (#{id}, #{executionId}, #{shardNo}, #{startAfter}, #{userCount}, #{status}, #{processedAt},
+                #{createdAt}, #{createdAt}, 0)
+    </insert>
+
+    <select id="findShard" resultType="com.example.marketing.reach.infrastructure.persistence.ShardPO">
+        SELECT <include refid="shardColumns"/> FROM reach_shard
+        WHERE execution_id = #{executionId} AND shard_no = #{shardNo}
+    </select>
+
+    <select id="findShards" resultType="com.example.marketing.reach.infrastructure.persistence.ShardPO">
+        SELECT <include refid="shardColumns"/> FROM reach_shard
+        WHERE execution_id = #{executionId} AND status = #{status}
+        ORDER BY shard_no LIMIT #{limit}
+    </select>
+
+    <select id="countShards" resultType="map">
+        SELECT status, COUNT(*) AS total FROM reach_shard WHERE execution_id = #{executionId} GROUP BY status
+    </select>
+
+    <update id="moveShard">
+        UPDATE reach_shard
+        SET status = #{to}, processed_at = #{now}, updated_at = #{now}, version = version + 1
+        WHERE execution_id = #{executionId} AND shard_no = #{shardNo} AND status = #{from}
+    </update>
+
+    <update id="resumeShard">
+        UPDATE reach_shard SET status = 'PENDING', updated_at = #{now}, version = version + 1
+        WHERE id = #{id} AND status = 'SUSPENDED'
+    </update>
+</mapper>

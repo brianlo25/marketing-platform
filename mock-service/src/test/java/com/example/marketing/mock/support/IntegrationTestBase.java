@@ -27,6 +27,7 @@ public abstract class IntegrationTestBase {
     static {
         Startables.deepStart(MYSQL, ROCKETMQ).join();
         ROCKETMQ.createTopic(MqTopics.USER_EVENT, "NORMAL");
+        ROCKETMQ.createTopic(MqTopics.REACH_RECEIPT, "NORMAL");
     }
 
     @DynamicPropertySource

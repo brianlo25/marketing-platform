@@ -500,8 +500,8 @@
 | POST | `/mock/v1/events` | 送出行為事件：`{userId, type: PAGE_VIEW／CART_ADD／LOGIN, attributes, occurredAt?}`；`occurredAt` 可指定過去時間，方便建立行為資料 | PLT-011 |
 | POST | `/mock/v1/events/batch` | 批次產生事件（壓測與 demo 資料） | PLT-011 |
 | POST | `/mock/v1/orders` | 付款下單：`{userId, amount, couponIds[]}` → 送出 `ORDER_PAID` | PLT-011 |
-| GET / PUT | `/mock/v1/channels/{channel}/config` | `{latencyMs, failureRate, deliveryFailureRate, qpsLimit}` | RCH-007 |
-| GET | `/mock/v1/channels/{channel}/records` | 通道收到的訊息（`messageId`、`userId` 篩選） | RCH-007 |
+| GET / PUT | `/mock/v1/channels/{channel}/config` | `{latencyMs, failureRate, deliveryFailureRate, qpsLimit, receiptMaxDelayMs}`；`channel` ∈ `APP_PUSH`、`SMS`、`EMAIL` | RCH-007 |
+| GET | `/mock/v1/channels/{channel}/records` | 通道收到的訊息，新的在前（`messageId` 篩選；收件者遮罩） | RCH-007 |
 | POST | `/internal/v1/channels/{channel}/send` | reach 呼叫的通道 API（見下） | RCH-007 |
 | POST | `/internal/v1/users/contacts` | `{userIds[≤500]}` → `[{userId, nickname, phone, email, pushToken, marketingConsentSms, marketingConsentEmail}]` | — |
 | GET | `/internal/v1/users` | audience 全量同步：游標分頁 | AUD-002 |
@@ -627,11 +627,14 @@
 | 30002 | `TEMPLATE_VARIABLE_INVALID` | 400 | 變數語法或名稱不合法 |
 | 30003 | `TEMPLATE_CONTENT_TOO_LONG` | 400 | 超過通道字數限制（PRD 6.18） |
 | 30004 | `TEMPLATE_IN_USE` | 409 | |
+| 30005 | `TEMPLATE_INVALID` | 400 | 必填欄位缺漏、通道沒有的欄位（例：SMS 帶標題）、模板已停用 |
 | 30010 | `TASK_NOT_FOUND` | 404 | |
 | 30011 | `TASK_STATUS_INVALID` | 409 | |
 | 30012 | `SCHEDULE_TIME_INVALID` | 400 | 排程時間 < 現在＋1 分鐘 |
 | 30013 | `TASK_CONFIG_INVALID` | 400 | 例：事件任務缺少 trigger、延遲分鐘超出範圍 |
 | 30014 | `CHANNEL_TEMPLATE_MISMATCH` | 400 | 模板通道與任務通道不同 |
 | 30015 | `GOAL_CAMPAIGN_INVALID` | 400 | 轉換目標活動不存在 |
+| 30016 | `AUDIENCE_INVALID` | 400 | audience-service 拒絕鎖定（人群不存在、停用、沒有完成的快照） |
 | 30020 | `MESSAGE_NOT_FOUND` | 404 | |
 | 30030 | `SETTING_INVALID` | 400 | 例：通道上限 > 全域上限 |
+| 30040 | `DEPENDENCY_UNAVAILABLE` | 503 | audience／campaign 無法連線，可重試；不帶 `taskId` 的明細查詢在 ES 不可用時 |

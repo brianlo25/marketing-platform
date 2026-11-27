@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.reach.infrastructure.persistence.TaskMapper">
+
+    <sql id="columns">
+        id, name, task_type, channel, template_id, params, status, audience_id, audience_type, audience_version,
+        audience_snapshot_id, send_now, schedule_at, quiet_policy, message_ttl_minutes, conversion_goal,
+        goal_campaign_id, created_by, finished_at, created_at, updated_at, version
+    </sql>
+
+    <insert id="insert">
+        INSERT INTO reach_task (<include refid="columns"/>, deleted)
+        VALUES (#{id}, #{name}, #{taskType}, #{channel}, #{templateId}, #{params}, #{status}, #{audienceId},
+                #{audienceType}, #{audienceVersion}, #{audienceSnapshotId}, #{sendNow}, #{scheduleAt},
+                #{quietPolicy}, #{messageTtlMinutes}, #{conversionGoal}, #{goalCampaignId}, #{createdBy},
+                #{finishedAt}, #{createdAt}, #{updatedAt}, 0, 0)
+    </insert>
+
+    <update id="update">
+        UPDATE reach_task
+        SET name = #{t.name}, channel = #{t.channel}, template_id = #{t.templateId}, params = #{t.params},
+            status = #{t.status}, audience_id = #{t.audienceId}, audience_type = #{t.audienceType},
+            audience_version = #{t.audienceVersion}, audience_snapshot_id = #{t.audienceSnapshotId},
+            send_now = #{t.sendNow}, schedule_at = #{t.scheduleAt}, quiet_policy = #{t.quietPolicy},
+            message_ttl_minutes = #{t.messageTtlMinutes}, conversion_goal = #{t.conversionGoal},
+            goal_campaign_id = #{t.goalCampaignId}, finished_at = #{t.finishedAt}, updated_at = #{t.updatedAt},
+            version = version + 1
+        WHERE id = #{t.id} AND version = #{expectedVersion} AND deleted = 0
+    </update>
+
+    <update id="markDeleted">
+        UPDATE reach_task SET deleted = 1, updated_at = #{now}, version = version + 1
+        WHERE id = #{id} AND version = #{expectedVersion} AND deleted = 0 AND status = 'DRAFT'
+    </update>
+
+    <select id="findById" resultType="com.example.marketing.reach.infrastructure.persistence.TaskPO">
+        SELECT <include refid="columns"/> FROM reach_task WHERE id = #{id} AND deleted = 0
+    </select>
+
+    <select id="findStatus" resultType="com.example.marketing.reach.domain.task.TaskStatus">
+        SELECT status FROM reach_task WHERE id = #{id} AND deleted = 0
+    </select>
+
+    <sql id="searchWhere">
+        WHERE deleted = 0
+        <if test="taskType != null">AND task_type = #{taskType}</if>
+        <if test="status != null">AND status = #{status}</if>
+        <if test="channel != null">AND channel = #{channel}</if>
+    </sql>
+
+    <select id="search" resultType="com.example.marketing.reach.infrastructure.persistence.TaskPO">
+        SELECT <include refid="columns"/> FROM reach_task
+        <include refid="searchWhere"/>
+        ORDER BY created_at DESC, id DESC LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="count" resultType="int">
+        SELECT COUNT(*) FROM reach_task <include refid="searchWhere"/>
+    </select>
+
+    <select id="findDue" resultType="com.example.marketing.reach.infrastructure.persistence.TaskPO">
+        SELECT <include refid="columns"/> FROM reach_task
+        WHERE status = 'SCHEDULED' AND schedule_at &lt;= #{now} AND deleted = 0
+        ORDER BY schedule_at, id LIMIT #{limit}
+    </select>
+
+    <select id="countInProgressByTemplate" resultType="int">
+        SELECT COUNT(*) FROM reach_task
+        WHERE template_id = #{templateId} AND deleted = 0
+          AND status IN ('SCHEDULED', 'RUNNING', 'PAUSED', 'ACTIVE')
+    </select>
+</mapper>

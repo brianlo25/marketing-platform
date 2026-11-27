@@ -18,12 +18,85 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+  task:
+    scheduling:
+      pool:
+        size: 2
+  cloud:
+    discovery:
+      client:
+        simple:
+          # outside Kubernetes; Spring Cloud Kubernetes discovery replaces this in the cluster (M7)
+          instances:
+            audience-service:
+              - uri: ${MKT_AUDIENCE_URL:http://localhost:8082}
+            campaign-service:
+              - uri: ${MKT_CAMPAIGN_URL:http://localhost:8081}
+            mock-service:
+              - uri: ${MKT_MOCK_URL:http://localhost:8089}
+    openfeign:
+      client:
+        config:
+          # keyed by each Feign client's contextId (docs/design/01-architecture.md section 5)
+          audienceReferenceClient:
+            connect-timeout: 1000
+            read-timeout: 2000
+          audienceSnapshotClient:
+            connect-timeout: 1000
+            read-timeout: 3000
+          campaignInternalClient:
+            connect-timeout: 1000
+            read-timeout: 2000
+          mockUserContactClient:
+            connect-timeout: 500
+            read-timeout: 2000
+          mockChannelClient:
+            # PRD 6.18 rule 1: one channel call times out after 3 seconds
+            connect-timeout: 500
+            read-timeout: 3000
+  elasticsearch:
+    # read model (CLAUDE.md 6.7); local docker-compose has security off (PRD Q15). With security on, the K8s
+    # Secret sets SPRING_ELASTICSEARCH_USERNAME / SPRING_ELASTICSEARCH_PASSWORD.
+    uris: ${MKT_ES_URIS:http://localhost:9200}
+    connection-timeout: 1s
+    socket-timeout: 5s
   data:
     redis:
       host: ${MKT_REDIS_HOST:localhost}
       port: ${MKT_REDIS_PORT:6379}
       password: ${MKT_REDIS_PASSWORD:}
       timeout: 500ms
+
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        sliding-window-type: TIME_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 30s
+        permitted-number-of-calls-in-half-open-state: 5
+  timelimiter:
+    configs:
+      default:
+        timeout-duration: 4s
+
+rocketmq:
+  name-server: ${MKT_ROCKETMQ_NAMESRV:localhost:9876}
+  producer:
+    group: PID_REACH
+    send-message-timeout: 3000
+
+mkt:
+  outbox:
+    enabled: true
+  dlq:
+    enabled: true
+  audit:
+    enabled: true
+  es:
+    enabled: true
 
 mybatis:
   mapper-locations: classpath:mapper/*.xml

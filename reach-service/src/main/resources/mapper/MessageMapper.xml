@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.reach.infrastructure.persistence.MessageMapper">
+
+    <sql id="columns">
+        id, task_id, execution_id, dedup_key, user_id, channel, status, status_rank, skip_reason, fail_reason, title,
+        content, link, plan_send_at, expire_at, deferred_until, retry_count, next_retry_at, provider_msg_id, sent_at,
+        delivered_at, opened_at, clicked_at, read_at, created_at, updated_at
+    </sql>
+
+    <!-- duplicates of uk_dedup_key are ignored (PRD 6.14 rule 1) -->
+    <insert id="insertIgnore">
+        INSERT IGNORE INTO reach_message (<include refid="columns"/>, freq_counted, converted, version)
+        VALUES
+        <foreach collection="messages" item="m" separator=",">
+            (#{m.id}, #{m.taskId}, #{m.executionId}, #{m.dedupKey}, #{m.userId}, #{m.channel}, #{m.status},
+             #{m.statusRank}, #{m.skipReason}, #{m.failReason}, #{m.title}, #{m.content}, #{m.link}, #{m.planSendAt},
+             #{m.expireAt}, #{m.deferredUntil}, #{m.retryCount}, #{m.nextRetryAt}, #{m.providerMsgId}, #{m.sentAt},
+             #{m.deliveredAt}, #{m.openedAt}, #{m.clickedAt}, #{m.readAt}, #{m.createdAt}, #{m.updatedAt}, 0, 0, 0)
+        </foreach>
+    </insert>
+
+    <select id="findById" resultType="com.example.marketing.reach.infrastructure.persistence.MessagePO">
+        SELECT <include refid="columns"/> FROM reach_message WHERE id = #{id}
+    </select>
+
+    <select id="findByIds" resultType="com.example.marketing.reach.infrastructure.persistence.MessagePO">
+        SELECT <include refid="columns"/> FROM reach_message WHERE id IN
+        <foreach collection="ids" item="i" open="(" separator="," close=")">#{i}</foreach>
+    </select>
+
+    <select id="page" resultType="com.example.marketing.reach.infrastructure.persistence.MessagePO">
+        SELECT <include refid="columns"/> FROM reach_message WHERE id &gt; #{after} ORDER BY id LIMIT #{limit}
+    </select>
+
+    <select id="findPending" resultType="com.example.marketing.reach.infrastructure.persistence.MessagePO">
+        SELECT <include refid="columns"/> FROM reach_message
+        WHERE execution_id = #{executionId} AND status = 'PENDING' AND user_id IN
+        <foreach collection="userIds" item="u" open="(" separator="," close=")">#{u}</foreach>
+    </select>
+
+    <update id="claim">
+        UPDATE reach_message SET next_retry_at = #{leaseUntil}, updated_at = #{now}
+        WHERE id = #{id} AND status = 'PENDING' AND (next_retry_at IS NULL OR next_retry_at &lt;= #{now})
+    </update>
+
+    <!-- SET is evaluated left to right: status is decided on the old rank before the rank changes -->
+    <update id="markSent">
+        UPDATE reach_message
+        SET provider_msg_id = #{providerMsgId}, sent_at = COALESCE(sent_at, #{at}),
+            status = IF(status_rank &lt; 1, 'SENT', status), status_rank = GREATEST(status_rank, 1),
+            next_retry_at = NULL, updated_at = #{at}, version = version + 1
+        WHERE id = #{id} AND status_rank &lt; 9
+    </update>
+
+    <update id="markFailed">
+        UPDATE reach_message
+        SET status = 'FAILED', status_rank = 9, fail_reason = #{reason}, next_retry_at = NULL, updated_at = #{at},
+            version = version + 1
+        WHERE id = #{id} AND status_rank &lt; 2
+    </update>
+
+    <update id="skip">
+        UPDATE reach_message
+        SET status = 'SKIPPED', status_rank = 9, skip_reason = #{reason}, next_retry_at = NULL, updated_at = #{at},
+            version = version + 1
+        WHERE id = #{id} AND status IN ('PENDING', 'DEFERRED')
+    </update>
+
+    <update id="scheduleRetry">
+        UPDATE reach_message
+        SET retry_count = #{retryCount}, next_retry_at = #{nextRetryAt}, updated_at = #{at}, version = version + 1
+        WHERE id = #{id} AND status = 'PENDING' AND retry_count = #{expectedRetryCount}
+    </update>
+
+    <!-- receipts only move a message forward; an out-of-order receipt fills the earlier timestamps (PRD 6.11) -->
+    <update id="applyReceipt">
+        UPDATE reach_message
+        SET status = #{status}, status_rank = #{rank},
+            <if test="rank != 9">sent_at = COALESCE(sent_at, #{at}),</if>
+            <if test="rank != 9 and rank >= 2">delivered_at = COALESCE(delivered_at, #{at}),</if>
+            <if test="rank != 9 and rank >= 3">opened_at = COALESCE(opened_at, #{at}),</if>
+            <if test="rank == 4">clicked_at = COALESCE(clicked_at, #{at}),</if>
+            <if test="rank == 9">fail_reason = #{failReason}, next_retry_at = NULL,</if>
+            updated_at = #{at}, version = version + 1
+        WHERE id = #{id}
+        <choose>
+            <when test="rank == 9">AND status_rank &lt; 2</when>
+            <otherwise>AND status_rank &lt; #{rank}</otherwise>
+        </choose>
+    </update>
+
+    <update id="markRead">
+        UPDATE reach_message
+        SET read_at = COALESCE(read_at, #{at}), opened_at = COALESCE(opened_at, #{at}),
+            status = IF(status_rank &lt; 3, 'OPENED', status), status_rank = GREATEST(status_rank, 3),
+            updated_at = #{at}, version = version + 1
+        WHERE id = #{id} AND user_id = #{userId} AND channel = 'IN_APP' AND status_rank BETWEEN 2 AND 4
+    </update>
+
+    <select id="openIds" resultType="long">
+        SELECT id FROM reach_message WHERE task_id = #{taskId} AND status IN ('PENDING', 'DEFERRED')
+        ORDER BY id LIMIT #{limit}
+    </select>
+
+    <update id="cancel">
+        UPDATE reach_message
+        SET status = 'SKIPPED', status_rank = 9, skip_reason = 'TASK_CANCELLED', next_retry_at = NULL,
+            updated_at = #{at}, version = version + 1
+        WHERE status IN ('PENDING', 'DEFERRED') AND id IN
+        <foreach collection="ids" item="i" open="(" separator="," close=")">#{i}</foreach>
+    </update>
+
+    <select id="idsOf" resultType="long">
+        SELECT id FROM reach_message WHERE execution_id = #{executionId} AND user_id IN
+        <foreach collection="userIds" item="u" open="(" separator="," close=")">#{u}</foreach>
+    </select>
+
+    <select id="findOverdueRetries" resultType="com.example.marketing.reach.infrastructure.persistence.MessagePO">
+        SELECT <include refid="columns"/> FROM reach_message
+        WHERE status = 'PENDING' AND next_retry_at &lt; #{before}
+        ORDER BY next_retry_at LIMIT #{limit}
+    </select>
+
+    <select id="countByTask" resultType="com.example.marketing.reach.infrastructure.persistence.StatusCountPO">
+        SELECT status, skip_reason, COUNT(*) AS count,
+               SUM(sent_at IS NOT NULL) AS sent, SUM(delivered_at IS NOT NULL) AS delivered,
+               SUM(opened_at IS NOT NULL) AS opened, SUM(clicked_at IS NOT NULL) AS clicked
+        FROM reach_message WHERE task_id = #{taskId}
+        GROUP BY status, skip_reason
+    </select>
+
+    <select id="searchByTask" resultType="com.example.marketing.reach.infrastructure.persistence.MessagePO">
+        SELECT <include refid="columns"/> FROM reach_message
+        WHERE task_id = #{taskId}
+        <if test="status != null">AND status = #{status}</if>
+        <if test="skipReason != null">AND skip_reason = #{skipReason}</if>
+        <if test="userId != null">AND user_id = #{userId}</if>
+        <if test="cursor != null">AND id &gt; #{cursor}</if>
+        ORDER BY id LIMIT #{limit}
+    </select>
+
+    <select id="inbox" resultType="com.example.marketing.reach.infrastructure.persistence.MessagePO">
+        SELECT <include refid="columns"/> FROM reach_message
+        WHERE user_id = #{userId} AND channel = 'IN_APP' AND status_rank BETWEEN 2 AND 4
+        <if test="cursor != null">AND id &lt; #{cursor}</if>
+        ORDER BY id DESC LIMIT #{limit}
+    </select>
+
+    <select id="findOwner" resultType="long">
+        SELECT user_id FROM reach_message WHERE id = #{id}
+    </select>
+</mapper>

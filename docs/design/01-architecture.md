@@ -350,7 +350,7 @@ sequenceDiagram
 
 - **分片與 MQ 訊息的一致性**：分片記錄與 `MKT_REACH_DISPATCH` 透過 Outbox 在同一交易寫入。
 - **崩潰恢復**：派發中斷時，下一輪排程從 `dispatch_cursor` 繼續；分片消費中斷時，MQ 重新投遞，已非 `PENDING` 的訊息直接略過。
-- **去重**：`reach_message.dedup_key = B:{executionId}:{userId}` 唯一索引，MQ 重複投遞或 DLQ 重送都不會重複建立或重複發送。
+- **去重**：`reach_message.dedup_key = B:{executionId}:{userId}` 唯一索引，MQ 重複投遞或 DLQ 重送都不會重複建立；送出前以條件更新「認領」該則訊息（`next_retry_at` 設為 60 秒租約，只有一個消費端成功），所以同一分片被多個消費端同時處理也只會呼叫通道一次。批次插入依 dedup key 排序，死鎖時重試。
 - **IN_APP 站內信** 是平台內部通道：寫入訊息即為送達（狀態直接到 `DELIVERED`），不呼叫 mock 通道，這樣 10 萬人可以在 5 分鐘內完成。
 - **重試**：可重試的錯誤透過 `MKT_REACH_DELAYED`（tag `SEND_RETRY`）定時訊息，間隔 1s、4s、16s，不阻塞分片；熔斷開啟時延後 30 秒重試，不增加重試次數。重試時 `freq_counted=1`，不重複計入頻控。
 - **暫停／取消（P1）**：消費端在處理每一片前、以及每 50 則訊息檢查任務狀態。暫停時把分片標為 `SUSPENDED` 並 ACK，恢復時由排程重新送出這些分片；取消時，尚未處理的分片直接 ACK、不建立訊息；已建立但還沒送出的訊息（`PENDING`、`DEFERRED`）標為 `SKIPPED(TASK_CANCELLED)`（新增的跳過原因，見 [README](README.md#3-對-prd-的釐清待確認) C6）。

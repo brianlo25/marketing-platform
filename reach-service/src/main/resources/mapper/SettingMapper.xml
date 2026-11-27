@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.marketing.reach.infrastructure.persistence.SettingMapper">
+
+    <select id="find" resultType="string">
+        SELECT setting_value FROM reach_setting WHERE setting_key = #{key}
+    </select>
+
+    <insert id="upsert">
+        INSERT INTO reach_setting (id, setting_key, setting_value, updated_by, created_at, updated_at, version)
+        VALUES (#{id}, #{key}, #{value}, #{updatedBy}, #{now}, #{now}, 0)
+        ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by),
+            updated_at = VALUES(updated_at), version = version + 1
+    </insert>
+</mapper>
