@@ -282,9 +282,14 @@ class EventReachIT extends IntegrationTestBase {
                 .isZero();
         assertThat(api.app(HttpMethod.POST, "/api/v1/app/reach/messages/" + joinMessage + "/click", clicker).code())
                 .isZero();
+        // the click is stored before the API returns: the participation right after it can be attributed
+        assertThat(jdbc.queryForObject("SELECT status FROM reach_message WHERE id = ?", String.class, joinMessage))
+                .isEqualTo("CLICKED");
+        long participationId = RemoteStub.newId();
+        participation(participationId, clicker, campaignId);
+        await().atMost(WAIT).until(() -> conversions(joinTask) == 1);
 
         long orderId = RemoteStub.newId();
-        long participationId = RemoteStub.newId();
         for (int i = 0; i < 2; i++) {
             userEvent("ORDER_PAID", Map.of("userId", Long.toString(clicker), "orderId", Long.toString(orderId),
                     "amount", "199.00", "paidAt", Instant.now().toString()), Instant.now());

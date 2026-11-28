@@ -41,7 +41,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * </ol>
  * Remote calls never run inside a transaction.
  */
-@Service
+// explicit name: "taskScheduler" is Spring Boot's scheduler bean
+@Service("reachTaskScheduler")
 public class TaskScheduler {
 
     static final int BATCH = 20;

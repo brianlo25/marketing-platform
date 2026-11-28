@@ -24,20 +24,20 @@ public class ReachJobScheduler {
         this.retries = retries;
     }
 
-    @Scheduled(fixedDelayString = "${mkt.reach.jobs.task-interval:10s}",
-            initialDelayString = "${mkt.reach.jobs.initial-delay:10s}")
+    @Scheduled(fixedDelayString = "${mkt.reach.jobs.task-interval:PT10S}",
+            initialDelayString = "${mkt.reach.jobs.initial-delay:PT10S}")
     public void tasks() {
         taskScheduler.runOnce();
     }
 
-    @Scheduled(fixedDelayString = "${mkt.reach.jobs.retry-compensation-interval:60s}",
-            initialDelayString = "${mkt.reach.jobs.initial-delay:10s}")
+    @Scheduled(fixedDelayString = "${mkt.reach.jobs.retry-compensation-interval:PT60S}",
+            initialDelayString = "${mkt.reach.jobs.initial-delay:PT10S}")
     public void retryCompensation() {
         retries.compensate();
     }
 
-    @Scheduled(fixedDelayString = "${mkt.reach.jobs.deferred-compensation-interval:60s}",
-            initialDelayString = "${mkt.reach.jobs.initial-delay:10s}")
+    @Scheduled(fixedDelayString = "${mkt.reach.jobs.deferred-compensation-interval:PT60S}",
+            initialDelayString = "${mkt.reach.jobs.initial-delay:PT10S}")
     public void deferredCompensation() {
         retries.compensateDeferred();
     }

@@ -13,7 +13,8 @@ spring:
     # Injected from the environment / K8s Secret; never committed (CLAUDE.md section 7)
     password: ${MKT_REACH_DB_PASSWORD:}
     hikari:
-      maximum-pool-size: 20
+      # consumers are capped (consumeThreadNumber, 37 threads in all) so web requests keep connections
+      maximum-pool-size: 50
       connection-timeout: 3000
   flyway:
     enabled: true

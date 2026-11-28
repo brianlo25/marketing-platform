@@ -470,7 +470,7 @@
 | GET | `/api/v1/app/reach/subscriptions` | 我的各通道訂閱狀態 | RCH-020 |
 | PUT | `/api/v1/app/reach/subscriptions/{channel}` | `{subscribed: false}` | RCH-020 |
 
-開啟／點擊 API 會驗證 `messageId` 屬於 `X-User-Id`，不屬於時回傳 `30020`（不洩漏訊息是否存在）；成功時只送出 `MKT_REACH_RECEIPT` 後回傳 202 語意的成功回應（HTTP 200、`code = 0`）。
+開啟／點擊 API 會驗證 `messageId` 屬於 `X-User-Id`，不屬於時回傳 `30020`（不洩漏訊息是否存在）；成功時在回應前直接套用（與回執消費端相同的條件更新，同一交易寫 outbox），讓用戶點擊後立即參與或下單也能被歸因；通道商的回執仍經 `MKT_REACH_RECEIPT`。（M8 修正：原本只送出 MQ 回執，點擊後立即參與時轉換消費端常比點擊回執先處理，導致無法歸因。）
 
 ---
 

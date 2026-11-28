@@ -2,6 +2,7 @@ package com.example.marketing.gateway.config;
 
 import org.springframework.cloud.gateway.route.RouteLocator;
 import org.springframework.cloud.gateway.route.builder.RouteLocatorBuilder;
+import org.springframework.cloud.gateway.support.RouteMetadataUtils;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -17,6 +18,8 @@ public class GatewayRoutes {
     static final String AUDIENCE = "lb://audience-service";
     static final String REACH = "lb://reach-service";
     static final String MOCK = "lb://mock-service";
+    // 100,000 ids took ~3.5 minutes on a slow Docker Desktop disk (docs/progress.md known issues)
+    static final int IMPORT_TIMEOUT_MS = 600_000;
 
     @Bean
     public RouteLocator marketingRoutes(RouteLocatorBuilder builder, GatewayProperties properties) {
@@ -26,6 +29,9 @@ public class GatewayRoutes {
                         "/api/v1/admin/campaign-settings/**").uri(CAMPAIGN))
                 .route("campaign-app", r -> r.path("/api/v1/app/campaigns/**", "/api/v1/app/participations/**",
                         "/api/v1/app/coupons/**").uri(CAMPAIGN))
+                // the CSV import (up to 100,000 ids) builds its snapshot in the same call: more time than the default
+                .route("audience-import", r -> r.path("/api/v1/admin/audiences/import")
+                        .metadata(RouteMetadataUtils.RESPONSE_TIMEOUT_ATTR, IMPORT_TIMEOUT_MS).uri(AUDIENCE))
                 .route("audience-admin", r -> r.path("/api/v1/admin/tags/**", "/api/v1/admin/audiences/**",
                         "/api/v1/admin/snapshots/**", "/api/v1/admin/users/**").uri(AUDIENCE))
                 .route("reach-admin", r -> r.path("/api/v1/admin/templates/**", "/api/v1/admin/reach-tasks/**",

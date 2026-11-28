@@ -27,6 +27,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @RocketMQMessageListener(topic = MqTopics.USER_EVENT, consumerGroup = ConsumerGroups.REACH_USER_EVENT,
+        consumeThreadNumber = 4,
         selectorExpression = UserEventTypes.CART_ADD + " || " + UserEventTypes.ORDER_PAID + " || "
                 + UserEventTypes.USER_REGISTERED, maxReconsumeTimes = 5)
 public class ReachUserEventListener extends EnvelopeListener<JsonNode> {

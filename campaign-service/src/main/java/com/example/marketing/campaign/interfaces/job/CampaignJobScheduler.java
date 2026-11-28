@@ -35,32 +35,32 @@ public class CampaignJobScheduler {
         this.couponExpiring = couponExpiring;
     }
 
-    @Scheduled(fixedDelayString = "${mkt.campaign.jobs.coupon-expiring-interval:1h}",
-            initialDelayString = "${mkt.campaign.jobs.initial-delay:10s}")
+    @Scheduled(fixedDelayString = "${mkt.campaign.jobs.coupon-expiring-interval:PT1H}",
+            initialDelayString = "${mkt.campaign.jobs.initial-delay:PT10S}")
     public void couponExpiring() {
         couponExpiring.runOnce();
     }
 
-    @Scheduled(fixedDelayString = "${mkt.campaign.jobs.lifecycle-interval:60s}",
-            initialDelayString = "${mkt.campaign.jobs.initial-delay:10s}")
+    @Scheduled(fixedDelayString = "${mkt.campaign.jobs.lifecycle-interval:PT60S}",
+            initialDelayString = "${mkt.campaign.jobs.initial-delay:PT10S}")
     public void lifecycle() {
         lifecycleJob.runOnce();
     }
 
-    @Scheduled(fixedDelayString = "${mkt.campaign.jobs.reconcile-interval:5m}",
-            initialDelayString = "${mkt.campaign.jobs.initial-delay:10s}")
+    @Scheduled(fixedDelayString = "${mkt.campaign.jobs.reconcile-interval:PT5M}",
+            initialDelayString = "${mkt.campaign.jobs.initial-delay:PT10S}")
     public void reconcile() {
         reconcile.runScheduled();
     }
 
-    @Scheduled(fixedDelayString = "${mkt.campaign.jobs.blacklist-sync-interval:60s}",
-            initialDelayString = "${mkt.campaign.jobs.initial-delay:10s}")
+    @Scheduled(fixedDelayString = "${mkt.campaign.jobs.blacklist-sync-interval:PT60S}",
+            initialDelayString = "${mkt.campaign.jobs.initial-delay:PT10S}")
     public void blacklistSync() {
         blacklist.syncAll();
     }
 
-    @Scheduled(fixedDelayString = "${mkt.campaign.jobs.coupon-expire-interval:1h}",
-            initialDelayString = "${mkt.campaign.jobs.initial-delay:10s}")
+    @Scheduled(fixedDelayString = "${mkt.campaign.jobs.coupon-expire-interval:PT1H}",
+            initialDelayString = "${mkt.campaign.jobs.initial-delay:PT10S}")
     public void couponExpire() {
         couponExpire.runOnce();
     }

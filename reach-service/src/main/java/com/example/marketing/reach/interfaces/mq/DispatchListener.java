@@ -18,6 +18,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @RocketMQMessageListener(topic = MqTopics.REACH_DISPATCH, consumerGroup = ConsumerGroups.REACH_DISPATCH,
+        consumeThreadNumber = 16,
         selectorExpression = ShardDispatchEvent.TAG, maxReconsumeTimes = 5)
 public class DispatchListener extends EnvelopeListener<ShardDispatchEvent> {
 

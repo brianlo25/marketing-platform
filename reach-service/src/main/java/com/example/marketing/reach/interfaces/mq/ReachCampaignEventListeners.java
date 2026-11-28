@@ -30,7 +30,7 @@ public final class ReachCampaignEventListeners {
      */
     @Component
     @RocketMQMessageListener(topic = MqTopics.CAMPAIGN_PARTICIPATED,
-            consumerGroup = ConsumerGroups.REACH_PARTICIPATION, maxReconsumeTimes = 5)
+            consumerGroup = ConsumerGroups.REACH_PARTICIPATION, consumeThreadNumber = 2, maxReconsumeTimes = 5)
     public static class ParticipationListener extends EnvelopeListener<ParticipationEvent> {
 
         private final ConversionService conversions;
@@ -56,7 +56,8 @@ public final class ReachCampaignEventListeners {
      */
     @Component
     @RocketMQMessageListener(topic = MqTopics.CAMPAIGN_STATUS_CHANGED,
-            consumerGroup = ConsumerGroups.REACH_CAMPAIGN_STATUS, selectorExpression = "OFFLINE",
+            consumerGroup = ConsumerGroups.REACH_CAMPAIGN_STATUS,
+            consumeThreadNumber = 1, selectorExpression = "OFFLINE",
             maxReconsumeTimes = 5)
     public static class CampaignStatusListener extends EnvelopeListener<CampaignStatusChangedEvent> {
 
@@ -84,6 +85,7 @@ public final class ReachCampaignEventListeners {
      */
     @Component
     @RocketMQMessageListener(topic = MqTopics.COUPON_EXPIRING, consumerGroup = ConsumerGroups.REACH_COUPON_EXPIRING,
+            consumeThreadNumber = 2,
             maxReconsumeTimes = 5)
     public static class CouponExpiringListener extends EnvelopeListener<CouponExpiringEvent> {
 

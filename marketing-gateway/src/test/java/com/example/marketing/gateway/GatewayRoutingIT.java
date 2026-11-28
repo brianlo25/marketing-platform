@@ -129,6 +129,7 @@ class GatewayRoutingIT extends GatewayTestBase {
         assertRoute(admin, "/api/v1/admin/audiences/3/estimate", "audience-service",
                 "/api/v1/admin/audiences/3/estimate");
         assertRoute(admin, "/api/v1/admin/users/5/tags", "audience-service", "/api/v1/admin/users/5/tags");
+        assertRoute(admin, "/api/v1/admin/audiences/import", "audience-service", "/api/v1/admin/audiences/import");
         assertRoute(admin, "/api/v1/admin/reach-tasks/9/report", "reach-service",
                 "/api/v1/admin/reach-tasks/9/report");
         assertRoute(admin, "/api/v1/admin/reach-records/summary", "reach-service",

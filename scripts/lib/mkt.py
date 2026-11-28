@@ -14,6 +14,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 TAIPEI = timezone(timedelta(hours=8))
+UNAVAILABLE_RETRIES = 3
+# one TLS context for every request (creating one per call exhausts file handles under concurrency)
+_TLS = ssl.create_default_context()
+
+# Windows consoles default to a legacy code page; the scripts print Chinese
+for _stream in (__import__("sys").stdout, __import__("sys").stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
 
 
 class ApiError(RuntimeError):
@@ -67,11 +75,15 @@ class Client:
         for name, value in (headers or {}).items():
             request.add_header(name, value)
         started = time.perf_counter()
+        context = _TLS if url.startswith("https:") else None
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout, context=ssl.create_default_context()) as resp:
+            with urllib.request.urlopen(request, timeout=self.timeout, context=context) as resp:
                 status, payload = resp.status, resp.read()
         except urllib.error.HTTPError as e:
             status, payload = e.code, e.read()
+        except (urllib.error.URLError, OSError) as e:
+            # connection refused / reset / timeout: a failed request (599), not a crash of the whole run
+            return Response(599, {"error": str(e)}, (time.perf_counter() - started) * 1000)
         elapsed = (time.perf_counter() - started) * 1000
         try:
             parsed = json.loads(payload.decode("utf-8")) if payload else {}
@@ -80,8 +92,16 @@ class Client:
         return Response(status, parsed, elapsed)
 
     def ok(self, method, path, body=None, token=None, headers=None, **kwargs):
-        """Like call() but raises unless HTTP 200 and code 0; returns data."""
+        """Like call() but raises unless HTTP 200 and code 0; returns data.
+
+        503 ("dependency unavailable, retry later", e.g. a cold service right after start) is retried a few times.
+        """
         response = self.call(method, path, body, token, headers, **kwargs)
+        for attempt in range(UNAVAILABLE_RETRIES):
+            if response.status != 503:
+                break
+            time.sleep(2 * (attempt + 1))
+            response = self.call(method, path, body, token, headers, **kwargs)
         if response.status != 200 or response.code != 0:
             raise ApiError(method, path, response.status, response.body)
         return response.data

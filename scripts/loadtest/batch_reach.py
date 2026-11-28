@@ -26,20 +26,28 @@ def main():
     parser.add_argument("--users", type=int, default=100_000)
     parser.add_argument("--deadline", type=int, default=300, help="seconds allowed for delivery (PRD 7.1: 300)")
     parser.add_argument("--gateway", default=os.environ.get("MKT_GATEWAY", "http://localhost:8080"))
+    parser.add_argument("--audience-id", help="reuse an imported STATIC audience of --users members")
     args = parser.parse_args()
     if not 1 <= args.users <= 100_000:
         parser.error("--users must be 1-100000 (the CSV import limit)")
 
-    gateway = mkt.Client(args.gateway, timeout=120)
+    gateway = mkt.Client(args.gateway, timeout=900)
     operator = gateway.admin_token("loadtest-operator", "OPERATOR")
-    base_user = random.randint(10**12, 9 * 10**12)
-    csv = ("userId\n" + "\n".join(str(base_user + i) for i in range(args.users)) + "\n").encode("utf-8")
-    body, content_type = mkt.multipart({"name": f"loadtest batch {int(time.time())}"},
-                                       {"file": ("users.csv", csv, "text/csv")})
-    audience = gateway.ok("POST", "/api/v1/admin/audiences/import", token=operator, raw=body,
-                          content_type=content_type)
-    audience_id = audience["audience"]["id"]
-    print(f"audience {audience_id}: {args.users} users imported")
+    if args.audience_id:
+        audience_id = args.audience_id
+        print(f"audience {audience_id}: reused")
+    else:
+        base_user = random.randint(10**12, 9 * 10**12)
+        lines = ["userId"] + [str(base_user + i) for i in range(args.users)]
+        csv = (chr(10).join(lines) + chr(10)).encode("utf-8")
+        body, content_type = mkt.multipart({"name": f"loadtest batch {int(time.time())}"},
+                                           {"file": ("users.csv", csv, "text/csv")})
+        imported = time.perf_counter()
+        audience = gateway.ok("POST", "/api/v1/admin/audiences/import", token=operator, raw=body,
+                              content_type=content_type)
+        audience_id = audience["audience"]["id"]
+        print(f"audience {audience_id}: {args.users} users imported in {time.perf_counter() - imported:.0f}s "
+              f"(reuse it with --audience-id {audience_id})")
 
     template = gateway.ok("POST", "/api/v1/admin/templates", {
         "name": f"loadtest-{int(time.time())}", "channel": "IN_APP", "title": "{{campaignName}} 開跑",
@@ -54,33 +62,39 @@ def main():
     gateway.ok("POST", f"/api/v1/admin/reach-tasks/{task_id}/schedule", token=operator)
     print(f"task {task_id} scheduled; waiting for {args.users} deliveries (deadline {args.deadline}s)")
 
+    # progress from the execution (not cached; the report is cached for 30 seconds, design 01 section 3.6)
     last_print = 0.0
-    dispatched_at = None
-    report = {}
+    execution = {}
     while True:
-        report = gateway.ok("GET", f"/api/v1/admin/reach-tasks/{task_id}/report", token=operator)
-        dispatched = int(report.get("dispatched") or 0)
-        delivered = int(report.get("delivered") or 0)
+        execution = gateway.ok("GET", f"/api/v1/admin/reach-tasks/{task_id}/executions", token=operator) or {}
         elapsed = time.perf_counter() - started
-        if dispatched_at is None and dispatched >= args.users:
-            dispatched_at = elapsed
         if elapsed - last_print >= 5:
-            print(f"  {elapsed:6.1f}s dispatched {dispatched:>7} delivered {delivered:>7}")
+            print(f"  {elapsed:6.1f}s shards {execution.get('shardDone', 0)}/{execution.get('shardTotal', '?')} "
+                  f"({execution.get('status', 'PENDING')})")
             last_print = elapsed
-        if delivered >= args.users:
+        if execution.get("status") == "COMPLETED" or (execution.get("dispatchFinished")
+                                                      and execution.get("shardDone") == execution.get("shardTotal")):
             break
-        if elapsed > args.deadline * 2:
+        if elapsed > args.deadline * 3:
             print("FAIL: delivery did not finish", file=sys.stderr)
             sys.exit(1)
-        # the report is cached for 30 seconds (design 01 section 3.6); poll gently
-        time.sleep(2)
+        time.sleep(1)
+    dispatched_at = time.perf_counter() - started
+    report = mkt.wait_until("the report", lambda: (lambda r: r if int(r["delivered"]) >= args.users else None)(
+        gateway.ok("GET", f"/api/v1/admin/reach-tasks/{task_id}/report", token=operator)), timeout_s=60,
+        interval_s=2)
 
-    total = time.perf_counter() - started
+    total = dispatched_at
+    if execution.get("startedAt") and execution.get("finishedAt"):
+        server = (mkt.datetime.fromisoformat(execution["finishedAt"])
+                  - mkt.datetime.fromisoformat(execution["startedAt"])).total_seconds()
+    else:
+        server = None
     summary = {
         "taskId": task_id,
         "users": args.users,
-        "dispatchedSeconds": round(dispatched_at or total, 1),
         "deliveredSeconds": round(total, 1),
+        "serverSeconds": round(server, 1) if server is not None else None,
         "messagesPerSecond": round(args.users / total, 1),
         "withinDeadline": total <= args.deadline,
         "report": report,

@@ -6,7 +6,6 @@ import com.example.marketing.reach.domain.ReachErrorCode;
 import com.example.marketing.reach.domain.message.MessageRepository;
 import com.example.marketing.reach.domain.message.ReachMessage;
 import com.example.marketing.reach.domain.message.ReceiptType;
-import com.example.marketing.reach.domain.port.ReachMessaging;
 import com.example.marketing.reach.domain.port.ReachOutbox;
 import com.example.marketing.reach.domain.template.Channel;
 import java.time.Clock;
@@ -28,17 +27,15 @@ public class ReceiptService {
     public static final int INBOX_MAX_SIZE = 50;
 
     private final MessageRepository messages;
-    private final ReachMessaging messaging;
     private final ReachOutbox outbox;
     private final SendService sendService;
     private final TransactionTemplate tx;
     private final Clock clock;
 
-    public ReceiptService(MessageRepository messages, ReachMessaging messaging, ReachOutbox outbox,
-                          SendService sendService, TransactionTemplate tx, Clock clock) {
+    public ReceiptService(MessageRepository messages, ReachOutbox outbox, SendService sendService,
+                          TransactionTemplate tx, Clock clock) {
         this.sendService = sendService;
         this.messages = messages;
-        this.messaging = messaging;
         this.outbox = outbox;
         this.tx = tx;
         this.clock = clock;
@@ -66,14 +63,16 @@ public class ReceiptService {
     }
 
     /**
-     * App open / click report: checks the owner and publishes the receipt (applied by the receipt consumer).
+     * App open / click report: checks the owner and applies the receipt at once (one conditional update), so a
+     * click is stored before the user goes on to participate or pay and the conversion finds it (PRD 6.17).
+     * Channel receipts keep coming through {@code MKT_REACH_RECEIPT}.
      */
     public void report(long userId, long messageId, ReceiptType type) {
         Optional<Long> owner = messages.findOwner(messageId);
         if (owner.isEmpty() || owner.get() != userId) {
             throw new BizException(ReachErrorCode.MESSAGE_NOT_FOUND);
         }
-        messaging.receipt(messageId, type, clock.instant().truncatedTo(ChronoUnit.MILLIS));
+        apply(messageId, type, clock.instant(), null);
     }
 
     public CursorPage<ReachMessage> inbox(long userId, Long cursor, Integer size) {

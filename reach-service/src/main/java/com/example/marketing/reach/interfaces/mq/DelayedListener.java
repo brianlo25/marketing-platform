@@ -23,6 +23,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @RocketMQMessageListener(topic = MqTopics.REACH_DELAYED, consumerGroup = ConsumerGroups.REACH_DELAYED,
+        consumeThreadNumber = 4,
         maxReconsumeTimes = 5)
 public class DelayedListener extends EnvelopeListener<JsonNode> {
 

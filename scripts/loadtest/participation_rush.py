@@ -95,7 +95,7 @@ def main():
     outcomes = collections.Counter(r[0] for r in results)
     latency = mkt.latency_summary([r[1] for r in results])
     wins = outcomes.get("WIN", 0)
-    stats = mkt.wait_until("issued coupons", lambda: (lambda s: s if s["issuedCount"] >= wins else None)(
+    stats = mkt.wait_until("issued coupons", lambda: (lambda s: s if int(s["issuedCount"]) >= wins else None)(
         gateway.ok("GET", f"/api/v1/admin/campaigns/{campaign_id}/stats", token=operator)), timeout_s=120)
     report = {
         "campaignId": campaign_id,
@@ -107,8 +107,8 @@ def main():
         # answered with a business outcome (WIN, MISS, sold out, limits); 5xx and timeouts are failures
         "successRate": round(sum(1 for r in results if r[2] < 500) / len(results), 4),
         "winCount": wins,
-        "issuedCount": stats["issuedCount"],
-        "oversold": wins > args.stock or stats["issuedCount"] > args.stock,
+        "issuedCount": int(stats["issuedCount"]),
+        "oversold": wins > args.stock or int(stats["issuedCount"]) > args.stock,
     }
     print(json.dumps(report, indent=2, ensure_ascii=False))
     expected = min(args.stock, args.users)

@@ -139,9 +139,11 @@ class ScheduledReachIT extends IntegrationTestBase {
     @Test
     void pushRetriesRejectionsAndReceiptsFollowTheRules() throws Exception {
         List<Long> users = users(300);
-        long noContact = users.get(10);
-        long flaky = users.get(20);
-        long hopeless = users.get(30);
+        // the stub rejects one in 97 users as an invalid push token (400): the special users must not be one
+        List<Long> regular = users.stream().filter(u -> !RemoteStub.invalidToken(u)).toList();
+        long noContact = regular.get(10);
+        long flaky = regular.get(20);
+        long hopeless = regular.get(30);
         RemoteStub.withoutContact(noContact);
         RemoteStub.failNext(flaky, 2);
         RemoteStub.failNext(hopeless, 10);

@@ -27,20 +27,20 @@ public class AudienceJobScheduler {
         this.cleanup = cleanup;
     }
 
-    @Scheduled(fixedDelayString = "${mkt.audience.jobs.snapshot-interval:5s}",
-            initialDelayString = "${mkt.audience.jobs.initial-delay:10s}")
+    @Scheduled(fixedDelayString = "${mkt.audience.jobs.snapshot-interval:PT5S}",
+            initialDelayString = "${mkt.audience.jobs.initial-delay:PT10S}")
     public void snapshots() {
         snapshotWorker.runOnce();
     }
 
-    @Scheduled(fixedDelayString = "${mkt.audience.jobs.user-sync-interval:5s}",
-            initialDelayString = "${mkt.audience.jobs.initial-delay:10s}")
+    @Scheduled(fixedDelayString = "${mkt.audience.jobs.user-sync-interval:PT5S}",
+            initialDelayString = "${mkt.audience.jobs.initial-delay:PT10S}")
     public void userSync() {
         userSync.runOnce();
     }
 
-    @Scheduled(fixedDelayString = "${mkt.audience.jobs.snapshot-cleanup-interval:1h}",
-            initialDelayString = "${mkt.audience.jobs.initial-delay:10s}")
+    @Scheduled(fixedDelayString = "${mkt.audience.jobs.snapshot-cleanup-interval:PT1H}",
+            initialDelayString = "${mkt.audience.jobs.initial-delay:PT10S}")
     public void snapshotCleanup() {
         cleanup.runOnce();
     }

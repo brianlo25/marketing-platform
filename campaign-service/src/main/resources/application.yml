@@ -88,7 +88,7 @@ mkt:
   campaign:
     jobs:
       enabled: true
-      lifecycle-interval: 60s
+      lifecycle-interval: PT60S
 
 mybatis:
   mapper-locations: classpath:mapper/*.xml

@@ -19,6 +19,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @RocketMQMessageListener(topic = MqTopics.REACH_RECEIPT, consumerGroup = ConsumerGroups.REACH_RECEIPT,
+        consumeThreadNumber = 4,
         maxReconsumeTimes = 8)
 public class ReceiptListener extends EnvelopeListener<ReachReceiptEvent> {
 

@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @RocketMQMessageListener(topic = MqTopics.REACH_RECORD_CHANGED, consumerGroup = ConsumerGroups.REACH_ES_SYNC,
+        consumeThreadNumber = 4,
         maxReconsumeTimes = 16)
 public class RecordIndexListener extends EnvelopeListener<ReachRecordChangedEvent> {
 

@@ -18,9 +18,24 @@
 | M5 進階觸達＋成效彙總（ES aggregation） | ✅ 完成 |
 | M6 Gateway（路由、JWT、限流、開發 token） | ✅ 完成 |
 | M7 可觀測性、K8s manifests、壓測腳本 | ✅ 完成 |
-| M8 | 未開始 |
+| M8 README、demo（本機完整環境實測） | ✅ 完成 |
 
 ## 已完成
+
+### M8 README 與 demo（2026-11-28）
+
+- **README**：架構圖、模組、本機啟動（`scripts/run-local.sh start|stop|status`）、demo、壓測、測試、K8s、設計重點與實測結果。
+- **demo**（PLT-012）：`scripts/demo.py` 經 Gateway（mock 開發 token）完成 PRD 4.4 全部步驟；在本機完整環境實際執行通過（結果見 README）。順序與 PRD 4.4 的差異：人群 A 先於活動建立，因為活動的人群門檻在核准時要引用人群（快照）。
+- **實際執行完整環境時發現並修正的問題**（整合測試都沒有涵蓋到）：
+  1. `@Scheduled` 的預設值寫成 `10s`、`1h`，Spring 6.1 只接受毫秒或 ISO-8601（`PT10S`），三個服務啟動失敗；整合測試因為關閉排程而沒有發現。改為 ISO-8601，並新增 `ScheduledJobs` 測試工具：以 Spring Boot 的排程設定與 mock 依賴啟動各服務的排程類別，讓每個 `@Scheduled` 值都被解析。
+  2. reach 的 `TaskScheduler`（應用服務）預設 bean 名稱 `taskScheduler` 與 Spring Boot 的排程器衝突，啟用排程時啟動失敗；改名為 `reachTaskScheduler`，上述測試同時涵蓋 bean 名稱衝突。
+  3. RocketMQ 剛啟動時建立的第一個 topic 可能遺失（`updateTopic` 回報成功但 broker 仍在載入設定）；`init-topics.sh` 建立後逐一確認 name server 有路由，缺少就重建。
+  4. App 的開啟／點擊原本只送出 MQ 回執，用戶點擊後立刻參與時，轉換消費端常比點擊回執先處理，15 人全部無法歸因；改為 API 內直接套用（同一交易寫 outbox），通道商回執仍走 MQ；整合測試加上「點擊後立即參與」的檢查。
+  5. 批量派發時 reach 的 MQ 消費端（每個預設 20 執行緒）用光 20 條 DB 連線，管理 API 取不到連線（500）；各消費端設定 `consumeThreadNumber`（合計 37），連線池改為 50。
+  6. 10 萬筆 CSV 匯入在本機超過 Gateway 預設 30 秒逾時（504）；匯入路由單獨設定 10 分鐘。
+  7. 本機 MySQL 每次 commit 都 fsync，在 Docker Desktop 上 10 萬筆匯入要 214 秒；docker-compose（只限本機）改為 `innodb_flush_log_at_trx_commit=2`、`sync_binlog=0` 後為 18 秒。
+  8. 腳本：每次請求建立 TLS context 在 200 併發下耗盡檔案控制代碼；網路錯誤改為記錄成失敗請求；long 以字串輸出需轉型；Windows 主控台以 UTF-8 輸出；demo 等 ES 讀取模型追上（連續兩次預估一致）再建快照、等券進入券包再下單。
+- **測試**：共 325 個測試、0 失敗（common 55＋16、gateway 2＋8、campaign 89＋39、audience 34＋31、reach 14＋23、mock 2＋12）。M8 第一次全量 `mvn clean verify` 只有 `ScheduledReachIT` 一個偶發失敗（測試挑選用戶的問題，見 ai-log）；修正後 `mvn -pl reach-service,mock-service verify` 全部通過。修正後的第二次全量建置在 reach 整合測試階段因主機記憶體不足被系統中止（common、gateway、campaign、audience 與 reach 單元測試已通過），依規則沒有自動重跑，見已知問題。
 
 ### M7 可觀測性、K8s、壓測腳本（2026-11-28）
 
@@ -187,11 +202,12 @@
 
 ## 進行中
 
-- M8 README 與完整 demo 腳本。
+- 無（全部 Milestone 完成）。
 
 ## 下一步
 
-1. **M8**：README、完整 demo 腳本（建立活動 → 圈人 → 觸達 → 用戶參與 → 查看成效），並在本機完整環境執行 demo 與兩個壓測腳本。
+1. 在可用的 K8s 叢集（kind／minikube）實際部署 local overlay。
+2. 批量觸達效能：在 I/O 正常的環境重測 10 萬人；若仍不足，改為每片一次批次取得頻控（Redis pipeline）與更大的批次寫入。
 
 ## 已知問題
 
@@ -204,11 +220,15 @@
 - **延後結束時間後 Redis 更新失敗**：DB 已更新但 Redis `meta.endAt` 仍為舊值時，參與會在舊時間停止（只會提早、不會延後）；需由 ADMIN 執行手動預熱（`/preheat`）修正。之後可讓生命週期排程一併同步 `endAt`。
 - **本地交易結果不明的極端情況**：Lua 逾時但其實稍後執行成功時，用戶會看到「系統忙碌」而參與仍落庫（ADR-0002 實作補充）。
 - `RocketMqContainer` 讓 broker 宣告 Docker 主機位址；遠端 Docker（非本機）時 `mqadmin` 從容器內連回該位址可能失敗，CI 若使用遠端 Docker 需調整。
+- **最後一次全量建置未跑完**：M8 修正後的 `mvn clean verify` 因主機記憶體不足被中止（不是測試失敗）；各模組在最終程式碼上都已通過（見 M8 測試說明），建議在記憶體充足時再執行一次完整的 `./mvnw clean verify` 確認。
 - **K8s 部署未實際套用**：這台機器的 Docker Desktop 沒有啟用 Kubernetes（`kubernetes.docker.internal:6443` 拒絕連線），也沒有 kind／minikube；manifests 以 `kubectl kustomize` 驗證可產生，映像已實際建置，但沒有在叢集中跑過。啟用叢集後執行 `scripts/build-images.sh --kind`（或 `--minikube`）與 `kubectl apply -k deploy/k8s/overlays/local`。
 - mock-service 採用簡化的套件結構（模擬元件，不套用四層架構）。
 - **CMP-312 參與記錄索引**：P1，延後（PRD Q16）。
 - **mock 通道的 QPS 計數在記憶體**：mock-service 為單一副本，所以以每秒固定視窗計數；`records` 只支援 `messageId` 篩選（通道請求不含 userId）。
-- **批量觸達 10 萬人量測**：整合測試以 1 萬人站內信驗證（約 10 秒，推估 10 萬人約 100 秒，PRD 本機目標 5 分鐘）；10 萬人的實測放在 M7 壓測腳本。
+- **批量觸達 10 萬人未達本機 5 分鐘目標**：本機實測 10 萬則全部送達，但需 315–333 秒（約 300 則／秒；MySQL 每次 commit fsync 時為 562 秒）。執行時主機可用記憶體只剩約 0.6 GB（5 個 JVM＋MySQL、Redis、RocketMQ、ES 都在同一台），Docker Desktop 磁碟 I/O 慢（同一環境 MySQL 初始化 4–5 分鐘）；整合測試（tmpfs）約 1,000 則／秒。尚未在一般環境重測，也尚未做進一步優化（見下一步）。
+- **高負載時的「系統忙碌」**：本機同時執行 demo 與搶券時，Redis 指令超過 500 ms 逾時，部分參與回傳 11015（設計上的降級，可用同一個 Idempotency-Key 重試）；成功數仍恰好等於庫存。
+- **其他服務的 MQ 消費執行緒**：reach 已依連線池限制各消費端執行緒；campaign、audience 仍為預設 20（目前負載下未觀察到連線不足），之後依壓測結果調整。
+- **ES 讀取模型的短暫落後**：人群快照以 ES 候選＋MySQL 判斷，ES 尚未同步到最新行為時可能少算（設計上的最終一致，ADR-0009）；demo 會等 ES 預估穩定後再建快照。
 - **暫停中的重試**：暫停期間到期的重試會留在 PENDING，由每分鐘的補償任務在任務恢復後送出（最多延遲約 3 分鐘）。
 - **事件任務的啟用任務快取**：各副本快取 ACTIVE 事件任務 10 秒，其他副本的狀態變更最多延遲 10 秒生效（暫停後最多 10 秒內其他副本仍可能觸發券到期或註冊訊息；加購檢查到期時會重新讀取任務狀態）。
 - **頻控與實際送出不是同一個交易**：計數成功後若程序崩潰、訊息未送出，該次計數不會回補（偏向少送，不會超發）。

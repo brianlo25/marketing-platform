@@ -25,6 +25,10 @@ services:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_0900_ai_ci
       - --default-time-zone=+00:00
+      # local development only: flush the redo log once a second instead of on every commit (Docker Desktop disks
+      # are slow; a crash can lose the last second of local data). Not used by K8s or production.
+      - --innodb-flush-log-at-trx-commit=2
+      - --sync-binlog=0
     ports:
       - "${MKT_DB_PORT:-3306}:3306"
     volumes:
