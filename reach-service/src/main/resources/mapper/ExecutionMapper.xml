@@ -56,7 +56,8 @@
         LIMIT #{limit}
     </select>
 
-    <update id="incrementShardDone">
+    <!-- one hot row for every shard consumer of the execution: waits on its lock under load -->
+    <update id="incrementShardDone" timeout="30">
         UPDATE reach_execution SET shard_done = shard_done + 1, updated_at = #{now} WHERE id = #{id}
     </update>
 

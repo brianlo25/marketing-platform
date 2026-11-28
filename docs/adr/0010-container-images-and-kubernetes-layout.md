@@ -45,3 +45,10 @@ CLAUDE.md 第 8 節把映像打包方式（Jib 或 Dockerfile）留到 M7 決定
 - 新增依賴 `spring-cloud-starter-kubernetes-client-all`（版本由 Spring Cloud BOM 管理，屬第 3 節既定技術棧）。
 - 不在 K8s 時 Spring Cloud Kubernetes 的自動設定不會啟用，測試與本機執行方式不變。
 - 映像建置需要 Docker；CLAUDE.md 第 8 節的打包指令改為 `scripts/build-images.sh`。
+
+## 實作補充（在 Docker Desktop K8s 實際部署後，2026-11-28）
+
+- **startupProbe 上限 10 分鐘**（原 3 分鐘）：Web server 在 Flyway migration 之後才啟動，首次部署時多個服務同時啟動、節點 CPU 約 80%，audience 的 migration 被 probe 中途終止。MySQL DDL 不在交易內，留下「表已建、紀錄未寫」的狀態，之後每次重試都失敗。startupProbe 只影響啟動階段，liveness 不受影響。
+- **local overlay 的資源**：單一節點承載全部中介軟體，應用程式 limit 640Mi（reach 1Gi，派發消費端較多）、JVM heap 取 limit 60%、限制 metaspace／code cache、SerialGC、Tomcat 50 條 thread；ES、RocketMQ heap 調降；HPA 在 local 上限 1（實測 HPA 自動擴充到 2 時把節點記憶體撐滿，API server 失去回應）。prod overlay 維持 base 設定與 2–6 的 HPA。
+- **local 的 MySQL** 與 docker-compose 相同，使用 `innodb_flush_log_at_trx_commit=2`、`sync_binlog=0`（只限本機）。
+- **topic 初始化**：`mqadmin` 失敗時 exit code 仍為 0，腳本改以輸出內容判斷成功並確認每個 topic 的路由（docker-compose 共用同一份腳本）。

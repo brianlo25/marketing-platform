@@ -33,6 +33,9 @@ spec:
             - --character-set-server=utf8mb4
             - --collation-server=utf8mb4_0900_ai_ci
             - --default-time-zone=+00:00
+            # local cluster only (same as docker-compose): flush the redo log once a second, not on every commit
+            - --innodb-flush-log-at-trx-commit=2
+            - --sync-binlog=0
           ports:
             - name: mysql
               containerPort: 3306

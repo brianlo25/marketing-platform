@@ -12,6 +12,7 @@ import com.example.marketing.common.security.AdminPrincipal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
@@ -30,6 +31,8 @@ public class AudienceImportService {
     private static final Logger log = LoggerFactory.getLogger(AudienceImportService.class);
 
     private final AudienceRepository audiences;
+    static final int IMPORT_CHUNK = 5_000;
+
     private final SnapshotRepository snapshots;
     private final IdGenerator idGenerator;
     private final AuditLogWriter auditLog;
@@ -61,7 +64,13 @@ public class AudienceImportService {
         });
         snapshots.claim(pending.id(), now);
         try {
-            snapshots.insertMembers(pending.id(), userIds);
+            // in chunks with a heartbeat, so that a long import is not taken for an interrupted one
+            List<Long> ids = List.copyOf(userIds);
+            for (int from = 0; from < ids.size(); from += IMPORT_CHUNK) {
+                List<Long> chunk = ids.subList(from, Math.min(from + IMPORT_CHUNK, ids.size()));
+                snapshots.insertMembers(pending.id(), chunk);
+                snapshots.progress(pending.id(), from + chunk.size(), from + chunk.size(), now());
+            }
         } catch (RuntimeException e) {
             log.error("Import snapshot {} failed", pending.id(), e);
             Instant failedAt = now();

@@ -11,6 +11,8 @@ import java.util.List;
 import org.apache.rocketmq.client.producer.DefaultMQProducer;
 import org.apache.rocketmq.common.message.Message;
 import org.apache.rocketmq.spring.core.RocketMQTemplate;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
@@ -23,6 +25,9 @@ public class UserEventPublisher {
     /** RocketMQ batch limit is 4 MB; user events are small. */
     private static final int BATCH = 100;
     private static final long TIMEOUT_MILLIS = 3000;
+    private static final int ATTEMPTS = 3;
+    private static final long RETRY_PAUSE_MILLIS = 500;
+    private static final Logger log = LoggerFactory.getLogger(UserEventPublisher.class);
 
     private final DefaultMQProducer producer;
     private final ObjectMapper objectMapper;
@@ -64,15 +69,32 @@ public class UserEventPublisher {
         }
     }
 
+    /**
+     * Sends with up to {@link #ATTEMPTS} attempts: the first send after an idle period can time out looking up the
+     * route in the name server. A resend carries the same event ids, which the consumers deduplicate.
+     */
     private void send(List<Message> batch) {
-        try {
-            if (batch.size() == 1) {
-                producer.send(batch.get(0), TIMEOUT_MILLIS);
-            } else {
-                producer.send(batch, TIMEOUT_MILLIS);
+        for (int attempt = 1; ; attempt++) {
+            try {
+                if (batch.size() == 1) {
+                    producer.send(batch.get(0), TIMEOUT_MILLIS);
+                } else {
+                    producer.send(batch, TIMEOUT_MILLIS);
+                }
+                return;
+            } catch (Exception e) {
+                if (attempt >= ATTEMPTS) {
+                    throw new IllegalStateException("Cannot send user events", e);
+                }
+                log.warn("Sending {} user event(s) failed (attempt {}), retrying: {}", batch.size(), attempt,
+                        e.toString());
+                try {
+                    Thread.sleep(RETRY_PAUSE_MILLIS * attempt);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("Interrupted while sending user events", interrupted);
+                }
             }
-        } catch (Exception e) {
-            throw new IllegalStateException("Cannot send user events", e);
         }
     }
 }

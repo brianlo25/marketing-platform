@@ -518,6 +518,8 @@ sequenceDiagram
 | `mkt_reach_message_total` | counter | `channel`, `status`, `reason` |
 | `mkt_channel_call_seconds` | timer | `channel`, `outcome` |
 | `mkt_freq_capped_total` | counter | `channel`, `scope`（GLOBAL／CHANNEL） |
+| `mkt_dispatch_phase_seconds` | timer | `phase`（prepare／build／insert／send／finish）：每個分片各階段耗時 |
+| `mkt_gateway_auth_rejected_total`、`mkt_gateway_rate_limited_total` | counter | `kind`／`rule` |
 | `mkt_outbox_pending` | gauge | `service` |
 | `mkt_mq_consume_seconds` | timer | `group`, `outcome` |
 | `mkt_dlq_messages_total` | counter | `group` |

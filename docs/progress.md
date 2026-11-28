@@ -22,6 +22,23 @@
 
 ## 已完成
 
+### M8 後續：K8s 實際部署與 10 萬人觸達優化（2026-11-28）
+
+- **K8s 實際部署**（PLT-009）：在 Docker Desktop K8s（單節點）以 `kubectl apply -k deploy/k8s/overlays/local` 部署，11 個 workload 全部就緒；demo 經 Gateway NodePort 全部步驟通過；HPA 依 CPU 實際擴縮；Spring Cloud Kubernetes 讀取 ConfigMap（Gateway 的 mock 路由由 ConfigMap 開啟）。
+- **10 萬則站內信 243 秒**（PRD 7.1 本機目標 300 秒；優化前 315–333 秒）。以新增的分片階段計時（`mkt_dispatch_phase_seconds`）找出瓶頸：
+  1. 站內信通道限流（1,000／秒）的等待只有 10 秒：16 片同時搶名額時，排在後面的分片放棄並交給 MQ 退避重送（10 秒、30 秒、1 分鐘…），一次就有 340 次重試。改為在消費端最多等 60 秒（背壓），重試降到 18 次。
+  2. 頻控從每片 500 次 Redis 往返改為 pipeline（每 100 個一組）；過程中發現原本就存在的問題：計數在寫入訊息前，Redis 已執行但回應逾時時，重送會重複計數。改為以訊息 dedup key 作標記讓計數與回補都冪等，pipeline 某組失敗時逐人重查也不會重複計數。
+  3. 寫入 500 筆訊息與更新執行批次（熱點列）兩個語句在負載下超過 5 秒的 SQL 逾時，各自放寬到 30 秒（其他查詢維持 5 秒）。
+- **部署時發現並修正的其他問題**：
+  - `mqadmin` 失敗時 exit code 為 0，topic 初始化腳本原本的成功判斷與路由檢查都無效；改以輸出判斷。
+  - CSV 匯入超過 5 分鐘時，排程的 `resetStale` 會把匯入快照當成中斷而重算（匯入快照沒有規則版本，NPE 後變成 FAILED），且匯入建立快照與認領之間也可能被排程搶走；排程不再處理匯入快照，匯入分批寫入並回報心跳，真的中斷的匯入標為 FAILED。快照成員的批次寫入放寬到 30 秒逾時。
+  - startupProbe 在 Flyway migration 途中終止容器（見 ADR-0010 實作補充）。
+  - reach 的記憶體上限太緊被 OOM；HPA 擴充把單一節點撐滿（local 上限改為 1）。
+  - Gateway 連不到下游時回傳 Spring 預設格式的 500；改為 `ApiResponse` 格式的 503（`90007`），無路由 404、其他 500。
+  - mock-service 閒置後第一次送事件查路由逾時；改為最多重試 3 次（同一個 eventId，下游去重）。
+  - demo 對參與的暫時性拒絕（11003、11014、11015）依 API 規範以同一個 Idempotency-Key 重試。
+- **測試**：`mvn clean verify` 全部通過，共 330 個測試、0 失敗（common 55＋16、gateway 4＋8、campaign 89＋39、audience 34＋32、reach 14＋25、mock 2＋12），約 19 分鐘。新增：Gateway 錯誤處理（單元）、匯入快照不被排程處理且中斷的匯入標為 FAILED（整合）、頻控批次結果與逐人一致（整合）、同一則訊息重試只計一次且回補一次（整合）。
+
 ### M8 README 與 demo（2026-11-28）
 
 - **README**：架構圖、模組、本機啟動（`scripts/run-local.sh start|stop|status`）、demo、壓測、測試、K8s、設計重點與實測結果。
@@ -220,14 +237,14 @@
 - **延後結束時間後 Redis 更新失敗**：DB 已更新但 Redis `meta.endAt` 仍為舊值時，參與會在舊時間停止（只會提早、不會延後）；需由 ADMIN 執行手動預熱（`/preheat`）修正。之後可讓生命週期排程一併同步 `endAt`。
 - **本地交易結果不明的極端情況**：Lua 逾時但其實稍後執行成功時，用戶會看到「系統忙碌」而參與仍落庫（ADR-0002 實作補充）。
 - `RocketMqContainer` 讓 broker 宣告 Docker 主機位址；遠端 Docker（非本機）時 `mqadmin` 從容器內連回該位址可能失敗，CI 若使用遠端 Docker 需調整。
-- **最後一次全量建置未跑完**：M8 修正後的 `mvn clean verify` 因主機記憶體不足被中止（不是測試失敗）；各模組在最終程式碼上都已通過（見 M8 測試說明），建議在記憶體充足時再執行一次完整的 `./mvnw clean verify` 確認。
-- **K8s 部署未實際套用**：這台機器的 Docker Desktop 沒有啟用 Kubernetes（`kubernetes.docker.internal:6443` 拒絕連線），也沒有 kind／minikube；manifests 以 `kubectl kustomize` 驗證可產生，映像已實際建置，但沒有在叢集中跑過。啟用叢集後執行 `scripts/build-images.sh --kind`（或 `--minikube`）與 `kubectl apply -k deploy/k8s/overlays/local`。
+- **K8s 只在單節點的 Docker Desktop 驗證**：local overlay 已實際部署並執行 demo 與 10 萬人觸達；prod overlay（外部中介軟體、Ingress、ES 安全機制）只驗證到 `kubectl kustomize` 可產生。
 - mock-service 採用簡化的套件結構（模擬元件，不套用四層架構）。
 - **CMP-312 參與記錄索引**：P1，延後（PRD Q16）。
 - **mock 通道的 QPS 計數在記憶體**：mock-service 為單一副本，所以以每秒固定視窗計數；`records` 只支援 `messageId` 篩選（通道請求不含 userId）。
-- **批量觸達 10 萬人未達本機 5 分鐘目標**：本機實測 10 萬則全部送達，但需 315–333 秒（約 300 則／秒；MySQL 每次 commit fsync 時為 562 秒）。執行時主機可用記憶體只剩約 0.6 GB（5 個 JVM＋MySQL、Redis、RocketMQ、ES 都在同一台），Docker Desktop 磁碟 I/O 慢（同一環境 MySQL 初始化 4–5 分鐘）；整合測試（tmpfs）約 1,000 則／秒。尚未在一般環境重測，也尚未做進一步優化（見下一步）。
+- **批量觸達的餘裕**：10 萬則在 K8s 為 243 秒（目標 300 秒）；目前主要成本是 MySQL 批次寫入（每片平均約 7 秒，單節點 hostpath 磁碟）。在 docker-compose（主機只剩約 0.6 GB 記憶體）下為 315–333 秒（優化前）。
 - **高負載時的「系統忙碌」**：本機同時執行 demo 與搶券時，Redis 指令超過 500 ms 逾時，部分參與回傳 11015（設計上的降級，可用同一個 Idempotency-Key 重試）；成功數仍恰好等於庫存。
 - **其他服務的 MQ 消費執行緒**：reach 已依連線池限制各消費端執行緒；campaign、audience 仍為預設 20（目前負載下未觀察到連線不足），之後依壓測結果調整。
+- **負載下的暫時性拒絕**：機器忙碌時參與可能回傳 11014（資格檢查逾時）或 11015（系統忙碌），屬設計上的降級，客戶端以同一個 Idempotency-Key 重試即可。
 - **ES 讀取模型的短暫落後**：人群快照以 ES 候選＋MySQL 判斷，ES 尚未同步到最新行為時可能少算（設計上的最終一致，ADR-0009）；demo 會等 ES 預估穩定後再建快照。
 - **暫停中的重試**：暫停期間到期的重試會留在 PENDING，由每分鐘的補償任務在任務恢復後送出（最多延遲約 3 分鐘）。
 - **事件任務的啟用任務快取**：各副本快取 ACTIVE 事件任務 10 秒，其他副本的狀態變更最多延遲 10 秒生效（暫停後最多 10 秒內其他副本仍可能觸發券到期或註冊訊息；加購檢查到期時會重新讀取任務狀態）。

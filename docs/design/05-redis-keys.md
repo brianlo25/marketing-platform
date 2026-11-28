@@ -63,7 +63,7 @@
 
 | Key | 型別 | 值 | TTL | 說明 |
 |---|---|---|---|---|
-| `mkt:reach:freq:{userId}:{yyyyMMdd}` | HASH | field：`TOTAL`、`APP_PUSH`、`SMS`、`EMAIL`、`IN_APP` | 48 小時 | 頻控計數（PRD 6.12） |
+| `mkt:reach:freq:{userId}:{yyyyMMdd}` | HASH | field：`TOTAL`、`APP_PUSH`、`SMS`、`EMAIL`、`IN_APP`；`m:{dedupKey}`（已計數的訊息標記） | 48 小時 | 頻控計數（PRD 6.12）；標記讓計數冪等 |
 | `mkt:reach:cooldown:{taskId}:{userId}` | STRING | 開啟冷卻期的事件 dedup key | 冷卻期（1–168 小時） | 事件任務冷卻期；同一事件的重送或並行副本（相同 dedup key）不受阻擋，其他事件記為 SKIPPED（DUPLICATE） |
 | `mkt:reach:cart-pending:{taskId}:{userId}` | STRING | `cartAddAt` | 延遲分鐘＋10 分鐘 | 已有等待中的加購檢查（PRD 6.16.3） |
 | `mkt:reach:last-paid:{userId}` | STRING | 最後付款 epoch 毫秒 | 25 小時 | 加購檢查判斷 t0 之後是否付款（最長延遲 24 小時） |
@@ -78,14 +78,17 @@
 
 ```
 KEYS[1] = mkt:reach:freq:{userId}:{yyyyMMdd}
-ARGV    = channel, globalCap, channelCap, countsTowardGlobal(1/0), ttlSeconds
+ARGV    = channel, globalCap, channelCap, countsTowardGlobal(1/0), ttlSeconds, marker（訊息 dedup key）
+0. 若 HEXISTS m:{marker} → 回傳 OK（已計數；分片重送、回應遺失的重試不會重複計數）
 1. ch = HGET channel；若 ch ≥ channelCap → 回傳 CHANNEL_CAPPED
 2. 若 countsTowardGlobal：total = HGET TOTAL；若 total ≥ globalCap → 回傳 GLOBAL_CAPPED
 3. HINCRBY channel 1；若 countsTowardGlobal：HINCRBY TOTAL 1
-4. EXPIRE KEYS[1] ttlSeconds；回傳 OK
+4. HSET m:{marker} 1；EXPIRE KEYS[1] ttlSeconds；回傳 OK
 ```
 
-`freq-release.lua`：發送最終失敗時依 `freq_biz_date` 回補，計數不會小於 0。
+`freq-release.lua`：發送最終失敗時依 `freq_biz_date` 回補，計數不會小於 0；只有刪得掉標記（確實計過）才扣減，所以回補也是冪等的。
+
+一個分片（500 人）的站內信以 pipeline 一次送出，每 100 個一組（整組回應要在單一指令逾時 500 ms 內回來）；某組失敗時改逐人呼叫，有標記所以不會重複計數。
 
 ## 4. marketing-gateway
 

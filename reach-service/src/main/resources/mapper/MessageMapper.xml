@@ -9,7 +9,8 @@
     </sql>
 
     <!-- duplicates of uk_dedup_key are ignored (PRD 6.14 rule 1) -->
-    <insert id="insertIgnore">
+    <!-- one shard (500 rows): more time than the 5 s default statement timeout under load -->
+    <insert id="insertIgnore" timeout="30">
         INSERT IGNORE INTO reach_message (<include refid="columns"/>, version)
         VALUES
         <foreach collection="messages" item="m" separator=",">

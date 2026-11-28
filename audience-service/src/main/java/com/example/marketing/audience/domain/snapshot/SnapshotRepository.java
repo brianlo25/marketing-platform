@@ -55,6 +55,13 @@ public interface SnapshotRepository {
     int resetStale(Instant before, Instant now);
 
     /**
+     * Marks import snapshots without a heartbeat since {@code before} as FAILED (their request has died).
+     *
+     * @return snapshots failed
+     */
+    int failStaleImports(Instant before, Instant now, Instant expireAt);
+
+    /**
      * Inserts members, ignoring users already in the snapshot.
      */
     void insertMembers(long snapshotId, Collection<Long> userIds);

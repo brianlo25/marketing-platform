@@ -42,7 +42,13 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class DispatchService {
 
     static final int STATUS_CHECK_EVERY = 50;
-    static final Duration IN_APP_RATE_WAIT = Duration.ofSeconds(10);
+    /**
+     * How long a shard waits for in-app permits (500 per shard, 1,000/s for the cluster). Waiting in the consumer is
+     * the back pressure the limit is for; giving up sends the shard to MQ redelivery with its growing backoff (10 s,
+     * 30 s, 1 min, ...), which measured 340 retries and ~29 s each for 100,000 messages with 16 dispatch threads and
+     * the earlier 10 s wait. RocketMQ's consume timeout is 15 minutes.
+     */
+    static final Duration IN_APP_RATE_WAIT = Duration.ofSeconds(60);
     private static final Logger log = LoggerFactory.getLogger(DispatchService.class);
 
     private final TaskRepository tasks;
@@ -54,6 +60,7 @@ public class DispatchService {
     private final com.example.marketing.reach.domain.port.FrequencyLimiter frequency;
     private final com.example.marketing.reach.domain.message.SubscriptionRepository subscriptions;
     private final SendService sendService;
+    private final io.micrometer.core.instrument.MeterRegistry meterRegistry;
     private final ReachOutbox outbox;
     private final IdGenerator idGenerator;
     private final TransactionTemplate tx;
@@ -64,7 +71,9 @@ public class DispatchService {
                            com.example.marketing.reach.domain.port.FrequencyLimiter frequency,
                            com.example.marketing.reach.domain.message.SubscriptionRepository subscriptions,
                            SendService sendService, ReachOutbox outbox, IdGenerator idGenerator,
-                           TransactionTemplate tx, Clock clock) {
+                           TransactionTemplate tx, Clock clock,
+                           io.micrometer.core.instrument.MeterRegistry meterRegistry) {
+        this.meterRegistry = meterRegistry;
         this.frequency = frequency;
         this.subscriptions = subscriptions;
         this.tasks = tasks;
@@ -106,13 +115,16 @@ public class DispatchService {
 
         boolean needsContacts = task.getChannel().external()
                 || template.getVariables().contains(MessageVariables.NICKNAME);
+        long started = System.nanoTime();
         Map<Long, Contact> contactsById = needsContacts ? contacts.contacts(userIds) : Map.of();
         java.util.Set<Long> unsubscribed = subscriptions.unsubscribedUsers(userIds, task.getChannel());
         SendService.SendContext context = sendService.context(unsubscribed);
         // a redelivered shard creates nothing for users who already have a message (and counts nothing twice)
         java.util.Set<Long> existing = messages.usersWithMessages(executionId, userIds);
         List<Long> fresh = userIds.stream().filter(id -> !existing.contains(id)).toList();
+        started = phase("prepare", started);
         List<ReachMessage> built = build(task, template, executionId, fresh, contactsById, unsubscribed, context);
+        started = phase("build", started);
         if (!task.getChannel().external()) {
             long delivered = built.stream().filter(m -> m.getStatus() == MessageStatus.DELIVERED).count();
             if (delivered > 0 && !rateLimiter.tryAcquire(task.getChannel(), (int) delivered, IN_APP_RATE_WAIT)) {
@@ -120,6 +132,7 @@ public class DispatchService {
             }
         }
         messages.insertIgnore(built);
+        started = phase("insert", started);
 
         if (task.getChannel().external()) {
             List<ReachMessage> pending = messages.findPending(executionId, userIds);
@@ -140,8 +153,10 @@ public class DispatchService {
                 Contact contact = contactsById.get(message.getUserId());
                 sendService.send(message, contact, task.getQuietPolicy(), false, context);
             }
+            started = phase("send", started);
         }
         finish(executionId, shardNo, userIds);
+        phase("finish", started);
         return Outcome.DONE;
     }
 
@@ -153,6 +168,8 @@ public class DispatchService {
         Instant expireAt = task.expireAt(planSendAt);
         boolean expired = !now.isBefore(expireAt);
         List<ReachMessage> built = new ArrayList<>(userIds.size());
+        // in-app messages that only wait for the frequency check: one batched check per shard (below)
+        Map<Long, ReachMessage.ReachMessageBuilder> capped = new java.util.LinkedHashMap<>();
         for (Long userId : userIds) {
             long id = idGenerator.nextId();
             ReachMessage.ReachMessageBuilder message = ReachMessage.builder().id(id).taskId(task.getId())
@@ -181,17 +198,26 @@ public class DispatchService {
             } else if (task.getChannel().external()) {
                 built.add(message.status(MessageStatus.PENDING).build());
             } else {
-                // in-app: the platform inbox is the channel, written = delivered (design README C4); its own daily
-                // cap, outside the global one (PRD 6.12)
-                java.time.LocalDate bizDate = com.example.marketing.common.time.BusinessClock.bizDate(now);
-                if (frequency.acquire(userId, task.getChannel(), bizDate, context.cap())
-                        != com.example.marketing.reach.domain.port.FrequencyLimiter.Result.OK) {
+                capped.put(userId, message);
+            }
+        }
+        if (!capped.isEmpty()) {
+            // in-app: the platform inbox is the channel, written = delivered (design README C4); its own daily
+            // cap, outside the global one (PRD 6.12)
+            java.time.LocalDate bizDate = com.example.marketing.common.time.BusinessClock.bizDate(now);
+            // markers (the dedup keys) keep a redelivered shard from counting a user twice
+            Map<Long, String> markers = new java.util.LinkedHashMap<>();
+            capped.keySet().forEach(userId -> markers.put(userId, ReachMessage.batchDedupKey(executionId, userId)));
+            Map<Long, com.example.marketing.reach.domain.port.FrequencyLimiter.Result> results = frequency.acquireAll(
+                    markers, task.getChannel(), bizDate, context.cap());
+            capped.forEach((userId, message) -> {
+                if (results.get(userId) != com.example.marketing.reach.domain.port.FrequencyLimiter.Result.OK) {
                     built.add(message.status(MessageStatus.SKIPPED).skipReason(SkipReason.FREQ_CAPPED).build());
                 } else {
                     built.add(message.status(MessageStatus.DELIVERED).sentAt(now).deliveredAt(now)
                             .freqCounted(true).freqBizDate(bizDate).build());
                 }
-            }
+            });
         }
         return built;
     }
@@ -210,6 +236,16 @@ public class DispatchService {
 
     private Instant now() {
         return clock.instant().truncatedTo(ChronoUnit.MILLIS);
+    }
+
+    /**
+     * Records the time of one shard phase ({@code mkt_dispatch_phase_seconds}) and returns the next start.
+     */
+    private long phase(String name, long startedNanos) {
+        long now = System.nanoTime();
+        meterRegistry.timer("mkt_dispatch_phase_seconds", "phase", name)
+                .record(now - startedNanos, java.util.concurrent.TimeUnit.NANOSECONDS);
+        return now;
     }
 
     public enum Outcome {

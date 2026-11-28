@@ -58,6 +58,21 @@ def wait_for_audience_profiles(admin, users):
     mkt.wait_until("user profiles in audience-service", synced, timeout_s=180, interval_s=2)
 
 
+# temporary refusals: rate limited, eligibility service unavailable, system busy (docs/design/03-api.md 0.5)
+RETRYABLE_CODES = {11003, 11014, 11015}
+
+
+def participate(campaign_id, token, attempts=4):
+    """Participates like a client should: on a temporary refusal it retries with the same Idempotency-Key."""
+    key = mkt.idempotency_key()
+    for attempt in range(1, attempts + 1):
+        result = gateway.call("POST", f"/api/v1/app/campaigns/{campaign_id}/participations", token=token,
+                              headers={"Idempotency-Key": key})
+        if result.code not in RETRYABLE_CODES or attempt == attempts:
+            return result
+        time.sleep(attempt)
+
+
 def behaviour_count(admin, user, event_type):
     tags = gateway.ok("GET", f"/api/v1/admin/users/{user}/tags", token=admin)
     return sum(int(b.get("count") or 0) for b in tags.get("behavior", []) if b.get("eventType") == event_type)
@@ -200,8 +215,7 @@ def main():
         token = gateway.app_token(user, device_id=f"demo-device-{user}")
         gateway.ok("POST", f"/api/v1/app/reach/messages/{m['messageId']}/open", token=token)
         gateway.ok("POST", f"/api/v1/app/reach/messages/{m['messageId']}/click", token=token)
-        result = gateway.call("POST", f"/api/v1/app/campaigns/{campaign_id}/participations", token=token,
-                              headers={"Idempotency-Key": mkt.idempotency_key()})
+        result = participate(campaign_id, token)
         if result.code == 0 and result.data["result"] == "WIN":
             winners.append((user, token))
         else:
@@ -209,8 +223,7 @@ def main():
             info(f"user {user}: {outcome}")
     info(f"{len(reached)} reached users clicked; {len(winners)} won a coupon")
     outsider = users[25]
-    refused = gateway.call("POST", f"/api/v1/app/campaigns/{campaign_id}/participations",
-                           token=gateway.app_token(outsider), headers={"Idempotency-Key": mkt.idempotency_key()})
+    refused = participate(campaign_id, gateway.app_token(outsider))
     info(f"user {outsider} (not in audience A) → code {refused.code}: {refused.body.get('message')}")
 
     # ------------------------------------------------------------------ 5

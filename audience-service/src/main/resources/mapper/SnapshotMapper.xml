@@ -24,7 +24,9 @@
     </select>
 
     <select id="findPendingIds" resultType="long">
-        SELECT id FROM audience_snapshot WHERE status = 'PENDING' ORDER BY created_at, id LIMIT #{limit}
+        <!-- import snapshots are written by the import request itself, never computed here -->
+        SELECT id FROM audience_snapshot WHERE status = 'PENDING' AND purpose &lt;&gt; 'IMPORT'
+        ORDER BY created_at, id LIMIT #{limit}
     </select>
 
     <update id="claim">
@@ -59,10 +61,20 @@
         UPDATE audience_snapshot
         SET status = 'PENDING', error_message = 'interrupted; recomputing', updated_at = #{now},
             version = version + 1
-        WHERE status = 'RUNNING' AND heartbeat_at &lt; #{before}
+        WHERE status = 'RUNNING' AND purpose &lt;&gt; 'IMPORT' AND heartbeat_at &lt; #{before}
     </update>
 
-    <insert id="insertMembers">
+    <!-- an import cannot be recomputed (the ids came with the request): a silent one has died -->
+    <update id="failStaleImports">
+        UPDATE audience_snapshot
+        SET status = 'FAILED', error_message = 'import interrupted', finished_at = #{now}, expire_at = #{expireAt},
+            updated_at = #{now}, version = version + 1
+        WHERE status IN ('PENDING', 'RUNNING') AND purpose = 'IMPORT'
+          AND COALESCE(heartbeat_at, created_at) &lt; #{before}
+    </update>
+
+    <!-- bulk insert of up to 500 rows: more time than the 5 s default statement timeout under load -->
+    <insert id="insertMembers" timeout="30">
         INSERT IGNORE INTO audience_snapshot_member (id, snapshot_id, user_id)
         VALUES
         <foreach collection="members" item="m" separator=",">(#{m.id}, #{m.snapshotId}, #{m.userId})</foreach>

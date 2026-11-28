@@ -16,6 +16,71 @@ secretGenerator:
 generatorOptions:
   disableNameSuffixHash: true
 patches:
+  # small JVMs for one shared node: heap = 60% of the 640Mi limit, capped metaspace and code cache, serial GC
+  # (one CPU-light collector), fewer web threads. prod keeps the base settings.
+  - target:
+      kind: ConfigMap
+      name: platform-config
+    patch: |-
+      - op: replace
+        path: /data/JAVA_TOOL_OPTIONS
+        value: >-
+          -XX:MaxRAMPercentage=60 -XX:MaxMetaspaceSize=192m -XX:ReservedCodeCacheSize=64m -Xss512k
+          -XX:+UseSerialGC -Duser.timezone=UTC -Duser.home=/tmp
+      - op: add
+        path: /data/SERVER_TOMCAT_THREADS_MAX
+        value: "50"
+  - target:
+      kind: Deployment
+      name: marketing-gateway
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: 100m
+            memory: 384Mi
+          limits:
+            memory: 640Mi
+  - target:
+      kind: Deployment
+      name: campaign-service
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: 100m
+            memory: 384Mi
+          limits:
+            memory: 640Mi
+  - target:
+      kind: Deployment
+      name: audience-service
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: 100m
+            memory: 384Mi
+          limits:
+            memory: 640Mi
+  # reach runs the dispatch consumers (37 threads, pools, Netty and Lettuce buffers): more native memory
+  - target:
+      kind: Deployment
+      name: reach-service
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: 100m
+            memory: 512Mi
+          limits:
+            memory: 1Gi
+  # one node with every middleware on it: the HPAs stay at one replica (scaling out overcommits the node;
+  # prod scales 2-6)
   # gateway reachable from the host: kubectl port-forward, or the NodePort 30080
   - target:
       kind: Service
@@ -55,7 +120,7 @@ patches:
         value: 1
       - op: replace
         path: /spec/maxReplicas
-        value: 2
+        value: 1
   - target:
       kind: Deployment
       name: campaign-service
@@ -72,7 +137,7 @@ patches:
         value: 1
       - op: replace
         path: /spec/maxReplicas
-        value: 2
+        value: 1
   - target:
       kind: Deployment
       name: audience-service
@@ -89,7 +154,7 @@ patches:
         value: 1
       - op: replace
         path: /spec/maxReplicas
-        value: 2
+        value: 1
   - target:
       kind: Deployment
       name: reach-service
@@ -106,4 +171,4 @@ patches:
         value: 1
       - op: replace
         path: /spec/maxReplicas
-        value: 2
+        value: 1

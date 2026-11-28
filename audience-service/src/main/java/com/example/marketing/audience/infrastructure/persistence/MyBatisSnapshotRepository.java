@@ -82,6 +82,11 @@ public class MyBatisSnapshotRepository implements SnapshotRepository {
     }
 
     @Override
+    public int failStaleImports(Instant before, Instant now, Instant expireAt) {
+        return mapper.failStaleImports(before, now, expireAt);
+    }
+
+    @Override
     public void insertMembers(long snapshotId, Collection<Long> userIds) {
         List<MemberRow> batch = new ArrayList<>(MEMBER_BATCH);
         for (Long userId : userIds) {

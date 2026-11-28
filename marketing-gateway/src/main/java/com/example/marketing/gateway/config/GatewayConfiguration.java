@@ -5,6 +5,7 @@ import com.example.marketing.gateway.auth.TokenVerifier;
 import com.example.marketing.gateway.ratelimit.RateLimitFilter;
 import com.example.marketing.gateway.ratelimit.RedisRateLimiter;
 import com.example.marketing.gateway.web.ClientIps;
+import com.example.marketing.gateway.web.GatewayExceptionHandler;
 import com.example.marketing.gateway.web.GatewayErrors;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -26,6 +27,11 @@ public class GatewayConfiguration {
     @Bean
     public GatewayErrors gatewayErrors(ObjectMapper objectMapper, ObjectProvider<Tracer> tracer) {
         return new GatewayErrors(objectMapper, tracer.getIfAvailable(() -> Tracer.NOOP));
+    }
+
+    @Bean
+    public GatewayExceptionHandler gatewayExceptionHandler(GatewayErrors errors) {
+        return new GatewayExceptionHandler(errors);
     }
 
     @Bean

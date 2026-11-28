@@ -1,6 +1,9 @@
 #!/bin/sh
 # Creates the platform topics with their RocketMQ 5 message types (docs/design/04-mq.md sections 2 and 8).
 # Idempotent: updateTopic creates or updates.
+#
+# mqadmin exits with 0 even when a command fails, so success is read from its output: updateTopic prints
+# "success", topicRoute prints the route with "brokerDatas".
 set -eu
 
 MQADMIN="${ROCKETMQ_HOME}/bin/mqadmin"
@@ -9,15 +12,19 @@ create_topic() {
   topic="$1"; queues="$2"; type="$3"
   attempt=1
   until sh "$MQADMIN" updateTopic -n "$NAMESRV_ADDR" -b "$BROKER_ADDR" -t "$topic" \
-      -r "$queues" -w "$queues" -a "+message.type=$type" >/dev/null 2>&1; do
-    if [ "$attempt" -ge 30 ]; then
+      -r "$queues" -w "$queues" -a "+message.type=$type" 2>&1 | grep -q "success"; do
+    if [ "$attempt" -ge 60 ]; then
       echo "failed to create topic $topic" >&2
       exit 1
     fi
     attempt=$((attempt + 1))
-    sleep 2
+    sleep 3
   done
-  echo "topic $topic ($type, $queues queues) ready"
+  echo "topic $topic ($type, $queues queues) created"
+}
+
+has_route() {
+  sh "$MQADMIN" topicRoute -n "$NAMESRV_ADDR" -t "$1" 2>&1 | grep -q "brokerDatas"
 }
 
 TOPICS="
@@ -46,14 +53,16 @@ round=1
 while :; do
   missing=0
   for topic in $(echo "$TOPICS" | awk 'NF {print $1}'); do
-    if ! sh "$MQADMIN" topicRoute -n "$NAMESRV_ADDR" -t "$topic" >/dev/null 2>&1; then
+    if ! has_route "$topic"; then
       missing=$((missing + 1))
       line=$(echo "$TOPICS" | awk -v t="$topic" '$1 == t')
       echo "topic $topic has no route yet; creating it again"
       create_topic $line
     fi
   done
-  [ "$missing" -eq 0 ] && break
+  if [ "$missing" -eq 0 ]; then
+    break
+  fi
   if [ "$round" -ge 10 ]; then
     echo "topics still missing after $round rounds" >&2
     exit 1

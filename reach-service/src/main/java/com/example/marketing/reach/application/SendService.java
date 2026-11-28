@@ -123,8 +123,9 @@ public class SendService {
         }
         if (!message.isFreqCounted()) {
             LocalDate bizDate = BusinessClock.bizDate(now);
+            // the dedup key makes the count idempotent: a retried send does not count twice
             FrequencyLimiter.Result result = frequency.acquire(message.getUserId(), channel, bizDate,
-                    context.cap());
+                    context.cap(), message.getDedupKey());
             if (result != FrequencyLimiter.Result.OK) {
                 meterRegistry.counter("mkt_freq_capped_total", "channel", channel.name(), "scope",
                         result == FrequencyLimiter.Result.GLOBAL_CAPPED ? "GLOBAL" : "CHANNEL").increment();
@@ -168,7 +169,8 @@ public class SendService {
     public void releaseFrequency(ReachMessage message) {
         if (message.isFreqCounted() && message.getFreqBizDate() != null) {
             try {
-                frequency.release(message.getUserId(), message.getChannel(), message.getFreqBizDate());
+                frequency.release(message.getUserId(), message.getChannel(), message.getFreqBizDate(),
+                        message.getDedupKey());
             } catch (RuntimeException e) {
                 log.warn("Cannot give back the frequency count of message {}: {}", message.getId(), e.toString());
             }

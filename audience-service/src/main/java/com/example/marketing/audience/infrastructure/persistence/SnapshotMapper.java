@@ -31,6 +31,9 @@ public interface SnapshotMapper {
     int fail(@Param("id") long id, @Param("errorMessage") String errorMessage, @Param("now") Instant now,
              @Param("expireAt") Instant expireAt);
 
+    int failStaleImports(@Param("before") Instant before, @Param("now") Instant now,
+                         @Param("expireAt") Instant expireAt);
+
     int resetStale(@Param("before") Instant before, @Param("now") Instant now);
 
     /**

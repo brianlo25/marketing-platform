@@ -82,16 +82,18 @@ spec:
                   key: MKT_JWT_APP_SECRET
           resources:
             requests:
-              cpu: 250m
-              memory: 512Mi
+              cpu: 100m
+              memory: 384Mi
             limits:
-              memory: 1Gi
+              memory: 640Mi
+          # the web server starts after the Flyway migrations: a kill in the middle leaves MySQL DDL half applied
+          # (DDL is not transactional), so a slow first start gets up to 10 minutes; liveness is unaffected
           startupProbe:
             httpGet:
               path: /actuator/health/liveness
               port: http
             periodSeconds: 5
-            failureThreshold: 36
+            failureThreshold: 120
           readinessProbe:
             httpGet:
               path: /actuator/health/readiness

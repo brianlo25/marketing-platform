@@ -37,7 +37,7 @@ spec:
             - name: cluster.routing.allocation.disk.threshold_enabled
               value: "false"
             - name: ES_JAVA_OPTS
-              value: -Xms512m -Xmx512m
+              value: -Xms384m -Xmx384m
           ports:
             - name: http
               containerPort: 9200
@@ -49,9 +49,9 @@ spec:
           resources:
             requests:
               cpu: 250m
-              memory: 1Gi
+              memory: 768Mi
             limits:
-              memory: 1536Mi
+              memory: 1Gi
           volumeMounts:
             - name: data
               mountPath: /usr/share/elasticsearch/data

@@ -90,13 +90,14 @@ python scripts/loadtest/batch_reach.py --users 100000           # 10 萬則站�
 
 兩個腳本都輸出 JSON 結果（QPS、p50／p90／p99、結果分布、成功率／送達時間），不符合預期時以非 0 結束。`batch_reach.py --audience-id <id>` 可重用已匯入的人群，只量測觸達。
 
-**本機實測（2026-11-28，Windows 10、16 GB RAM，5 個服務各 320 MB heap＋docker-compose 中介軟體，執行時可用記憶體約 0.6 GB）**
+**本機實測（2026-11-28，Windows 10、16 GB RAM；docker-compose：5 個服務各 320 MB heap，執行時主機可用記憶體約 0.6 GB；K8s：Docker Desktop 單節點，VM 8 GB／5 CPU，local overlay）**
 
 | 項目 | 結果 |
 |---|---|
-| demo（PRD 4.4） | 全部步驟通過：人群 A 15 人（ES 預估與快照一致）、推播送達 15、點擊 15、參與 15 全部得券、人群外用戶被拒（11006）、7 張券核銷、任務轉換 15、ES 彙總與 MySQL 報表一致 |
+| demo（PRD 4.4） | docker-compose 與 K8s 都全部步驟通過：人群 A 15 人（ES 預估與快照一致）、推播送達 15、點擊 15、參與 15 全部得券、人群外用戶被拒（11006）、7 張券核銷、任務轉換 15、ES 彙總與 MySQL 報表一致 |
 | 搶券（1,000 人、庫存 100、200 併發，直打 campaign-service） | 成功數恰好 100、無超賣；約 230 QPS，p50 791 ms／p99 1,479 ms，成功率 100%（機器忙碌時有一次出現 200 個「系統忙碌」11015，仍然恰好 100 成功） |
-| 批量觸達（10 萬則站內信） | 10 萬則全部送達；約 315–333 秒（約 300 則／秒），**略超過 PRD 7.1 的本機目標 5 分鐘**；整合測試（MySQL 在 tmpfs）1 萬則約 10 秒。主要受限於本機 Docker Desktop 的磁碟 I/O 與記憶體，見 progress 已知問題 |
+| 批量觸達（10 萬則站內信） | **K8s：243 秒全部送達（約 411 則／秒），符合 PRD 7.1 本機目標 5 分鐘**。優化前在 docker-compose 為 315–333 秒；瓶頸與修正見 `docs/progress.md`（站內信限流等待、頻控批次化與冪等、批次寫入逾時） |
+| K8s 部署（`kubectl apply -k deploy/k8s/overlays/local`） | 11 個 workload 全部就緒、HPA 依 CPU 自動擴縮（local 上限 1）、Spring Cloud Kubernetes 讀取 ConfigMap、traceId 經 Gateway 進入服務 |
 
 ## 測試
 

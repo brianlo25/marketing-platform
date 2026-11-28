@@ -122,6 +122,71 @@ class EventReachIT extends IntegrationTestBase {
     }
 
     @Test
+    void theBatchedCheckOfAShardMatchesOneByOneChecks() {
+        // one pipelined round trip per shard (DispatchService): each user is still checked and counted atomically
+        LocalDate day = BusinessClock.bizDate(Instant.now());
+        Map<Channel, Integer> channels = new EnumMap<>(Channel.class);
+        channels.put(Channel.APP_PUSH, 1);
+        channels.put(Channel.SMS, 1);
+        channels.put(Channel.EMAIL, 1);
+        channels.put(Channel.IN_APP, 2);
+        FrequencyCap cap = new FrequencyCap(3, channels);
+        List<Long> shard = users(5);
+        long full = shard.get(2);
+        frequency.acquire(full, Channel.IN_APP, day, cap);
+        frequency.acquire(full, Channel.IN_APP, day, cap);
+
+        Map<Long, FrequencyLimiter.Result> results = frequency.acquireAll(shard, Channel.IN_APP, day, cap);
+        assertThat(results).hasSize(5).containsEntry(full, FrequencyLimiter.Result.CHANNEL_CAPPED);
+        assertThat(results.values().stream().filter(r -> r == FrequencyLimiter.Result.OK)).hasSize(4);
+        assertThat(frequency.counts(shard.get(0), day)).containsEntry("IN_APP", 1).containsEntry("TOTAL", 0);
+        assertThat(frequency.counts(full, day)).as("a capped user is not counted").containsEntry("IN_APP", 2);
+        assertThat(frequency.acquireAll(shard, Channel.IN_APP, day, cap).get(shard.get(0)))
+                .isEqualTo(FrequencyLimiter.Result.OK);
+        assertThat(frequency.acquireAll(shard, Channel.IN_APP, day, cap).get(shard.get(0)))
+                .as("the third in-app message of the day").isEqualTo(FrequencyLimiter.Result.CHANNEL_CAPPED);
+        assertThat(frequency.acquireAll(List.of(), Channel.IN_APP, day, cap)).isEmpty();
+    }
+
+    @Test
+    void aMessageIsCountedOnceHoweverOftenItIsRetried() {
+        // markers (the dedup keys): a redelivered shard or a retried send whose reply was lost counts nothing twice
+        LocalDate day = BusinessClock.bizDate(Instant.now());
+        Map<Channel, Integer> channels = new EnumMap<>(Channel.class);
+        channels.put(Channel.APP_PUSH, 2);
+        channels.put(Channel.SMS, 1);
+        channels.put(Channel.EMAIL, 1);
+        channels.put(Channel.IN_APP, 5);
+        FrequencyCap cap = new FrequencyCap(3, channels);
+        long user = RemoteStub.newId();
+        assertThat(frequency.acquire(user, Channel.APP_PUSH, day, cap, "T:1")).isEqualTo(FrequencyLimiter.Result.OK);
+        assertThat(frequency.acquire(user, Channel.APP_PUSH, day, cap, "T:1")).isEqualTo(FrequencyLimiter.Result.OK);
+        assertThat(frequency.counts(user, day)).containsEntry("APP_PUSH", 1).containsEntry("TOTAL", 1)
+                .as("markers are not counts").doesNotContainKey("m:T:1");
+        assertThat(frequency.acquire(user, Channel.APP_PUSH, day, cap, "T:2")).isEqualTo(FrequencyLimiter.Result.OK);
+        assertThat(frequency.acquire(user, Channel.APP_PUSH, day, cap, "T:3"))
+                .isEqualTo(FrequencyLimiter.Result.CHANNEL_CAPPED);
+        assertThat(frequency.acquire(user, Channel.APP_PUSH, day, cap, "T:2")).as("already counted")
+                .isEqualTo(FrequencyLimiter.Result.OK);
+
+        frequency.release(user, Channel.APP_PUSH, day, "T:2");
+        frequency.release(user, Channel.APP_PUSH, day, "T:2");
+        frequency.release(user, Channel.APP_PUSH, day, "T:3");
+        assertThat(frequency.counts(user, day)).as("released once; T:3 was never counted")
+                .containsEntry("APP_PUSH", 1).containsEntry("TOTAL", 1);
+
+        List<Long> shard = users(250);
+        Map<Long, String> markers = new LinkedHashMap<>();
+        shard.forEach(u -> markers.put(u, "B:7:" + u));
+        assertThat(frequency.acquireAll(markers, Channel.IN_APP, day, cap).values())
+                .containsOnly(FrequencyLimiter.Result.OK);
+        assertThat(frequency.acquireAll(markers, Channel.IN_APP, day, cap).values()).as("the shard redelivered")
+                .containsOnly(FrequencyLimiter.Result.OK);
+        assertThat(frequency.counts(shard.get(249), day)).as("250 users in three pipelines, counted once")
+                .containsEntry("IN_APP", 1);
+    }
+
+    @Test
     void scheduledTasksRespectFrequencyCapsAndSubscriptions() {
         ReachSettings.frequencyCap(api, 3, 2, 1, 1, 2);
         List<Long> users = users(20);

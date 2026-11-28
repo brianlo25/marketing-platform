@@ -334,4 +334,29 @@ class SnapshotIT extends IntegrationTestBase {
         assertThat(api.operator(HttpMethod.POST, "/api/v1/admin/audiences/" + disabled + "/snapshots", null).code())
                 .isEqualTo(20011);
     }
+
+    @Test
+    void theWorkerLeavesImportSnapshotsAloneAndFailsDeadImports() {
+        // an import writes its own members (PRD AUD-010): the worker must neither compute nor recompute it
+        java.time.Instant now = java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        long audienceId = System.nanoTime();
+        long waiting = audienceId + 1;
+        long dead = audienceId + 2;
+        snapshotRepository.insert(com.example.marketing.audience.domain.snapshot.Snapshot.pending(waiting, audienceId,
+                null, com.example.marketing.audience.domain.snapshot.SnapshotPurpose.IMPORT, "op-1", now));
+        snapshotRepository.insert(com.example.marketing.audience.domain.snapshot.Snapshot.pending(dead, audienceId,
+                null, com.example.marketing.audience.domain.snapshot.SnapshotPurpose.IMPORT, "op-1", now));
+        snapshotRepository.claim(dead, now);
+        java.sql.Timestamp longAgo = java.sql.Timestamp.from(now.minus(Duration.ofMinutes(10)));
+        jdbc.update("UPDATE audience_snapshot SET heartbeat_at = ?, created_at = ? WHERE id = ?", longAgo, longAgo,
+                dead);
+
+        worker.runOnce();
+        assertThat(jdbc.queryForObject("SELECT status FROM audience_snapshot WHERE id = ?", String.class, waiting))
+                .as("a fresh import is not claimed by the worker").isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("SELECT status FROM audience_snapshot WHERE id = ?", String.class, dead))
+                .as("a silent import has died: failed, not recomputed").isEqualTo("FAILED");
+        assertThat(jdbc.queryForObject("SELECT error_message FROM audience_snapshot WHERE id = ?", String.class,
+                dead)).isEqualTo("import interrupted");
+    }
 }

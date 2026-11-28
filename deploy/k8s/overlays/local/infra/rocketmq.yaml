@@ -30,16 +30,16 @@ spec:
           command: ["sh", "mqnamesrv"]
           env:
             - name: JAVA_OPT_EXT
-              value: -Xms256m -Xmx256m
+              value: -Xms128m -Xmx128m
           ports:
             - name: namesrv
               containerPort: 9876
           resources:
             requests:
               cpu: 100m
-              memory: 384Mi
+              memory: 192Mi
             limits:
-              memory: 512Mi
+              memory: 320Mi
 ---
 apiVersion: v1
 kind: Service
@@ -76,7 +76,7 @@ spec:
           command: ["sh", "mqbroker", "-n", "rocketmq-namesrv:9876", "-c", "/home/rocketmq/conf-k8s/broker.conf"]
           env:
             - name: JAVA_OPT_EXT
-              value: -Xms512m -Xmx512m
+              value: -Xms384m -Xmx384m -Xmn128m
           ports:
             - name: broker
               containerPort: 10911
@@ -85,9 +85,9 @@ spec:
           resources:
             requests:
               cpu: 250m
-              memory: 768Mi
+              memory: 640Mi
             limits:
-              memory: 1Gi
+              memory: 896Mi
           volumeMounts:
             - name: conf
               mountPath: /home/rocketmq/conf-k8s

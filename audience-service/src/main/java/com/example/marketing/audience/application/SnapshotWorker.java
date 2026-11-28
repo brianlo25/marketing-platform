@@ -90,6 +90,10 @@ public class SnapshotWorker {
             if (reset > 0) {
                 log.warn("Reset {} interrupted snapshot(s) to PENDING", reset);
             }
+            int failed = snapshots.failStaleImports(now.minus(Snapshot.STALE_AFTER), now, Snapshot.expireAt(now));
+            if (failed > 0) {
+                log.warn("Marked {} interrupted import snapshot(s) FAILED", failed);
+            }
         });
         int computed = 0;
         for (Long id : snapshots.findPendingIds(PICK_LIMIT)) {
