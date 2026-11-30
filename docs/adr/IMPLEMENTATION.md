@@ -3,7 +3,7 @@
 | 項目 | 內容 |
 |---|---|
 | 用途 | 每份 ADR 的決定，實作在哪個模組、哪個 class、第幾行 |
-| 對應版本 | commit `51b474b`（2026-11-30）；之後修改程式時行號可能位移，以 class 與方法名稱為準 |
+| 對應版本 | commit `51b474b`（2026-11-30），ADR-0004 列已更新到租約自動恢復的修正；之後修改程式時行號可能位移，以 class 與方法名稱為準 |
 | 路徑 | 連結相對於本檔（`docs/adr/`）；行號寫成 `L80` 或 `L80–88` |
 
 模組簡稱：**common** = `marketing-common`、**gateway** = `marketing-gateway`、**campaign** / **audience** / **reach** / **mock** = 各 `*-service`。
@@ -73,14 +73,15 @@
 
 | 決策要點 | 實作位置 | 說明 |
 |---|---|---|
-| 1. `SET mkt:common:worker:{service}:{id} NX EX 60` 取得 ID | common [`RedisLeaseWorkerIdProvider.start()`](../../marketing-common/src/main/java/com/example/marketing/common/id/RedisLeaseWorkerIdProvider.java#L85) L85（`setIfAbsent` L94）；key [`CommonRedisKeys.workerLease()`](../../marketing-common/src/main/java/com/example/marketing/common/id/CommonRedisKeys.java#L14) L14 | 從隨機起點依序嘗試 |
-| 2. 每 20 秒續約（Lua 比對擁有者） | 續約腳本 `RENEW` L39–41、續約呼叫 L136、`startRenewer()` L190 | |
-| 2. 超過 40 秒未續約 → 停止產生 ID、readiness DOWN | `isLeaseValid()` L122；health indicator [`IdGeneratorAutoConfiguration.idGeneratorHealthIndicator()`](../../marketing-common/src/main/java/com/example/marketing/common/id/IdGeneratorAutoConfiguration.java#L103) L103 | |
+| 1. `SET mkt:common:worker:{service}:{id} NX EX 60` 取得 ID | common [`RedisLeaseWorkerIdProvider.start()`](../../marketing-common/src/main/java/com/example/marketing/common/id/RedisLeaseWorkerIdProvider.java#L104) L104（`setIfAbsent` L113）；key [`CommonRedisKeys.workerLease()`](../../marketing-common/src/main/java/com/example/marketing/common/id/CommonRedisKeys.java#L14) L14 | 從隨機起點依序嘗試 |
+| 2. 每 20 秒續約（Lua 比對擁有者） | 續約腳本 `RENEW` L52–63（回傳值常數 L42–46）、`renew()` L155（呼叫 L160）、`startRenewer()` L219 | |
+| 實作補充：key 不見時原子取回，Redis 恢復後自動恢復 | `RENEW` L58–60（回傳 `RECLAIMED`）；`renew()` L155 | 2026-11-30；key 被別的實例持有時仍停用 |
+| 2. 超過 40 秒未續約 → 停止產生 ID、readiness DOWN | `isLeaseValid()` L141；health indicator [`IdGeneratorAutoConfiguration.idGeneratorHealthIndicator()`](../../marketing-common/src/main/java/com/example/marketing/common/id/IdGeneratorAutoConfiguration.java#L103) L103 | |
 | 時間設定 60s／20s／40s | [`IdGeneratorProperties`](../../marketing-common/src/main/java/com/example/marketing/common/id/IdGeneratorProperties.java#L16) L21–23 | |
 | 3. 41 bits 毫秒、epoch 2026-01-01、12 bits 序號 | [`SnowflakeIdGenerator`](../../marketing-common/src/main/java/com/example/marketing/common/id/SnowflakeIdGenerator.java#L12) L12：`EPOCH_MILLIS` L17、`SEQUENCE_BITS` L19、`nextId()` L40 | |
 | 4. 時鐘回撥 ≤ 5ms 等待、> 5ms 例外 | 同上 `MAX_BACKWARD_MILLIS` L22、判斷 L45–47、`waitUntilAtLeast()` L78 | |
 | 自動設定（固定 ID／Redis 租約） | `IdGeneratorAutoConfiguration` L35：`FixedWorkerIdConfiguration` L48、`RedisLeaseWorkerIdConfiguration` L64 | |
-| 測試 | `SnowflakeIdGeneratorTest`、`RedisLeaseWorkerIdProviderIT`、`IdGeneratorAutoConfigurationTest`（common） | |
+| 測試 | `SnowflakeIdGeneratorTest`、`RedisLeaseWorkerIdProviderIT`（含 `reclaimsTheLeaseWhenRedisLostTheKey`、`resumesAfterAnOutageLongerThanTheLease`、`neverTakesAKeyThatAnotherInstanceAcquiredMeanwhile`）、`IdGeneratorAutoConfigurationTest`（common） | |
 
 ## ADR-0005：應用層 DLQ
 

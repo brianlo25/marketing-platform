@@ -23,6 +23,13 @@
 
 ## 已完成
 
+### Snowflake worker ID 租約在 Redis 恢復後自動取回（2026-11-30，ADR-0004 實作補充）
+
+- **問題**：續約時 key 不存在也被當成「被別人取得」而永久停用。Redis 斷線超過 60 秒（租約 TTL）時 key 會過期，恢復後所有服務的所有實例都停止產生 ID，readiness DOWN 但 K8s 不會重啟，需手動重啟。
+- **修正**：`RedisLeaseWorkerIdProvider` 的續約腳本原子分辨「自己的（延長）」「不存在（`SET NX` 取回同一個 ID）」「別人的（停用）」；取回後恢復產生 ID。安全性說明見 ADR-0004 實作補充。
+- **測試**：`RedisLeaseWorkerIdProviderIT` 新增 3 個（Redis 遺失 key 時取回、斷線超過租約後恢復、不搶別人的 key）；前兩個在修正前的實作上確認會失敗。`mvn -pl marketing-common clean verify` 通過。
+- 未處理（已記在 ADR-0004）：Redis 遺失 key 到下一次續約之間（最多 20 秒）若有新實例取得同一個 ID，可能短暫重複；`TAKEN` 時仍需重啟。
+
 ### ADR 實作對照與文件補齊（2026-11-30）
 
 - 新增 `docs/adr/IMPLEMENTATION.md`：每份 ADR 的決定對應到模組、class、方法與行號，以及驗證的測試；連結與行號以程式檢查過。

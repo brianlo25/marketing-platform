@@ -19,7 +19,9 @@ import org.springframework.data.redis.core.script.RedisScript;
 /**
  * Acquires a worker ID by leasing {@code mkt:common:worker:{service}:{id}} in Redis and renews the lease
  * periodically (ADR-0004). When the lease cannot be renewed for longer than {@code maxStaleness}, ID
- * generation is refused so that two instances never use the same worker ID.
+ * generation is refused so that two instances never use the same worker ID. When Redis is reachable again, a
+ * lease key that has meanwhile expired is taken back and generation resumes; a key held by another instance
+ * disables generation for good.
  *
  * <p>The lease is acquired in {@link SmartLifecycle#start()}, i.e. after all singletons are created, not during
  * bean creation: Lettuce's command-latency metrics resolve tracing beans lazily on the netty thread, which
@@ -36,9 +38,26 @@ public class RedisLeaseWorkerIdProvider implements WorkerIdProvider, SmartLifecy
 
     private static final Logger log = LoggerFactory.getLogger(RedisLeaseWorkerIdProvider.class);
 
+    /** The lease is ours and was extended. */
+    static final long RENEWED = 1;
+    /** The key was gone (expired during an outage, or lost by Redis) and was taken back. */
+    static final long RECLAIMED = 2;
+    /** Another instance holds the key. */
+    static final long TAKEN = 0;
+
+    /*
+     * Ours → extend. Gone → take it back with SET NX in the same script, so another instance cannot take it in
+     * between: if one did, the key exists and this returns TAKEN.
+     */
     private static final RedisScript<Long> RENEW = new DefaultRedisScript<>("""
-            if redis.call('GET', KEYS[1]) == ARGV[1] then
-              return redis.call('PEXPIRE', KEYS[1], ARGV[2])
+            local holder = redis.call('GET', KEYS[1])
+            if holder == ARGV[1] then
+              redis.call('PEXPIRE', KEYS[1], ARGV[2])
+              return 1
+            end
+            if not holder then
+              redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2], 'NX')
+              return 2
             end
             return 0
             """, Long.class);
@@ -127,6 +146,11 @@ public class RedisLeaseWorkerIdProvider implements WorkerIdProvider, SmartLifecy
 
     /**
      * Renews the lease once; scheduled every {@code renewInterval}. Visible for tests.
+     *
+     * <p>A key that is gone is taken back (ADR-0004, implementation notes): after a Redis outage longer than the
+     * lease TTL the key has expired, and without this every instance would stop generating IDs until restarted.
+     * Taking it back is safe: while the renewal was failing the instance refused IDs after {@code maxStaleness},
+     * and a key held by another instance is never taken.
      */
     void renew() {
         if (!running || lost) {
@@ -135,8 +159,13 @@ public class RedisLeaseWorkerIdProvider implements WorkerIdProvider, SmartLifecy
         try {
             Long result = redis.execute(RENEW, List.of(CommonRedisKeys.workerLease(service, workerId)),
                     owner, String.valueOf(leaseTtl.toMillis()));
-            if (result != null && result == 1L) {
+            if (result != null && result == RENEWED) {
                 lastRenewedAt = clock.instant();
+            } else if (result != null && result == RECLAIMED) {
+                boolean wasStale = !isLeaseValid();
+                lastRenewedAt = clock.instant();
+                log.warn("Worker id lease {} for service {} was gone (expired during an outage or lost by Redis); "
+                        + "reclaimed it{}", workerId, service, wasStale ? ", id generation resumes" : "");
             } else {
                 lost = true;
                 log.error("Worker id lease {} for service {} is owned by another instance; id generation disabled",

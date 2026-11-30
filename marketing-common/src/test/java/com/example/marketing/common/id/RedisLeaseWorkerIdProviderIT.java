@@ -118,6 +118,60 @@ class RedisLeaseWorkerIdProviderIT {
         assertThat(provider.isLeaseValid()).isTrue();
     }
 
+    @Test
+    void reclaimsTheLeaseWhenRedisLostTheKey() {
+        RedisLeaseWorkerIdProvider provider = provider("svc-f", "owner-1", Clock.systemUTC());
+        int workerId = provider.workerId();
+        String key = CommonRedisKeys.workerLease("svc-f", workerId);
+
+        // e.g. Redis restarted without the key, or a failover to a replica that had not received it
+        redis.delete(key);
+        provider.renew();
+
+        assertThat(redis.opsForValue().get(key)).isEqualTo("owner-1");
+        assertThat(redis.getExpire(key)).as("taken back with the lease TTL").isBetween(1L, 60L);
+        assertThat(provider.isLeaseValid()).isTrue();
+        assertThat(provider.workerId()).isEqualTo(workerId);
+    }
+
+    @Test
+    void resumesAfterAnOutageLongerThanTheLease() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-11-30T00:00:00Z"));
+        RedisLeaseWorkerIdProvider provider = provider("svc-g", "owner-1", clock);
+        int workerId = provider.workerId();
+        String key = CommonRedisKeys.workerLease("svc-g", workerId);
+
+        // Redis unreachable for 70 s: no renewal, so generation stops after 40 s and the key expires at 60 s
+        clock.advance(Duration.ofSeconds(70));
+        redis.delete(key);
+        assertThat(provider.isLeaseValid()).isFalse();
+        assertThatThrownBy(provider::workerId).isInstanceOf(IllegalStateException.class);
+
+        // Redis is back: the next renewal takes the expired key back and generation resumes
+        provider.renew();
+        assertThat(provider.isLeaseValid()).isTrue();
+        assertThat(provider.workerId()).isEqualTo(workerId);
+        assertThat(redis.opsForValue().get(key)).isEqualTo("owner-1");
+    }
+
+    @Test
+    void neverTakesAKeyThatAnotherInstanceAcquiredMeanwhile() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-11-30T00:00:00Z"));
+        RedisLeaseWorkerIdProvider provider = provider("svc-h", "owner-1", clock);
+        String key = CommonRedisKeys.workerLease("svc-h", provider.workerId());
+
+        // the key expired during an outage and a newly started instance took the free worker id first
+        clock.advance(Duration.ofSeconds(70));
+        redis.delete(key);
+        redis.opsForValue().set(key, "owner-2", Duration.ofSeconds(60));
+        provider.renew();
+
+        assertThat(provider.isLeaseValid()).isFalse();
+        assertThat(redis.opsForValue().get(key)).isEqualTo("owner-2");
+        provider.close();
+        assertThat(redis.opsForValue().get(key)).as("the other instance keeps its lease").isEqualTo("owner-2");
+    }
+
     private RedisLeaseWorkerIdProvider provider(String service, String owner, Clock clock) {
         RedisLeaseWorkerIdProvider provider = new RedisLeaseWorkerIdProvider(redis, service, owner,
                 Duration.ofSeconds(60), Duration.ofHours(1), Duration.ofSeconds(40), clock);
