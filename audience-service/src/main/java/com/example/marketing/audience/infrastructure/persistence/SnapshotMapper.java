@@ -31,10 +31,16 @@ public interface SnapshotMapper {
     int fail(@Param("id") long id, @Param("errorMessage") String errorMessage, @Param("now") Instant now,
              @Param("expireAt") Instant expireAt);
 
-    int failStaleImports(@Param("before") Instant before, @Param("now") Instant now,
-                         @Param("expireAt") Instant expireAt);
+    /** Plain read; the update below re-checks the conditions by primary key. */
+    List<Long> findStaleImportIds(@Param("before") Instant before, @Param("limit") int limit);
 
-    int resetStale(@Param("before") Instant before, @Param("now") Instant now);
+    int failStaleImport(@Param("id") long id, @Param("before") Instant before, @Param("now") Instant now,
+                        @Param("expireAt") Instant expireAt);
+
+    /** Plain read; the update below re-checks the conditions by primary key. */
+    List<Long> findStaleRunningIds(@Param("before") Instant before, @Param("limit") int limit);
+
+    int resetStale(@Param("id") long id, @Param("before") Instant before, @Param("now") Instant now);
 
     /**
      * {@code INSERT IGNORE} on {@code uk_snapshot_user}; callers keep batches at most 500 rows.

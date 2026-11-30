@@ -23,6 +23,12 @@
 
 ## 已完成
 
+### 快照清理與認領的死結修正（2026-11-30）
+
+- **問題**：全量建置時 `SnapshotIT.concurrentWorkersComputeEachSnapshotOnce` 出現 MySQL 死結。快照排程的兩個清理語句（`resetStale`、`failStaleImports`）是以 `idx_status_heartbeat` 範圍掃描的 UPDATE，在 REPEATABLE READ 下先鎖索引記錄再鎖資料列；同時其他副本的 `claim`（以及 progress、complete）依主鍵更新，先鎖資料列再改狀態索引，加鎖順序相反形成死結。正式環境多副本每 5 秒同時執行，同樣會發生：InnoDB 回滾其中一方，資料不會損壞，但該輪排程中斷。這是既有問題，與 ADR-0012 無關。
+- **修正**：清理改為先以不加鎖的 SELECT 找出 id，再逐筆以 `WHERE id = ?` 更新並重新檢查條件，所有寫入都先鎖主鍵，順序一致、不會形成循環；每輪最多處理 100 筆，其餘下一輪（5 秒）處理。
+- **測試**：`SnapshotIT.staleSweepsAndClaimsNeverDeadlock`（3,000 筆已完成快照使狀態索引具篩選性，清理迴圈與持續的認領同時執行）；在修正前的程式上確認會出現死結，修正後 `SnapshotIT` 7 個全部通過。
+
 ### Snowflake worker ID 改用資料庫租約（2026-11-30，ADR-0012 取代 ADR-0004）
 
 - **原因**：以「不能產生重複 ID」為第一優先重新評估。Redis 的持久化與非同步複製可能讓租約憑空消失（最多 20 秒的重疊窗口），且 Redis 不可用時無法產生 ID；改在各服務自己的 MySQL schema 保存租約，提交後即持久化，也不多一個失敗點。

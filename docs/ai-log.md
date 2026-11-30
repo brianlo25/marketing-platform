@@ -317,3 +317,9 @@
 - 把租約生命週期抽成與儲存無關的 `LeaseWorkerIdProvider`，沿用剛修好的「取回」語意；儲存改為 MySQL 的單列條件語句（`INSERT IGNORE`、條件 `UPDATE`），依賴 Connector/J 預設的 found-rows 計數，在 mapper XML 註明。
 - 租約表的主鍵是 worker ID，不是 Snowflake：用 Snowflake 分配 Snowflake 自己的 worker ID 是循環依賴，例外記在 ADR-0012 與 ERD。
 - 整合測試直接讀服務的 migration 建表，並檢查三個服務的 migration 內容相同，避免測試用的 DDL 與實際部署的不一致。
+
+## 2026-11-30 — 快照清理死結（全量建置時發現）
+
+- ADR-0012 的全量建置中，audience 的 `SnapshotIT` 出現 MySQL 死結。先確認與這次的修改無關（快照認領與 worker ID 租約不同表），再分析：範圍 UPDATE（先鎖狀態索引）與依主鍵的 UPDATE（先鎖資料列）加鎖順序相反。沒有用「重跑一次通常會過」帶過，因為正式環境的多副本排程也會遇到。
+- 第一版壓力測試在舊程式上沒有重現：表裡只有待認領的資料時 MySQL 選擇全表掃描（依主鍵加鎖），不會死結。加入大量已完成的快照讓狀態索引具篩選性、並讓認領持續循環後，舊程式穩定出現死結，修正後通過。先確認測試能重現問題，才相信它驗證得了修正。
+- 與 ADR-0012 分成兩個 commit，各自可以審查。

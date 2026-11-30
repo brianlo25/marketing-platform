@@ -466,6 +466,8 @@ erDiagram
 
 索引：`idx_audience_created (audience_id, created_at)`、`idx_status_heartbeat (status, heartbeat_at)`、`idx_expire_at (expire_at)`（清除排程）。
 
+`idx_status_heartbeat` 只用於不加鎖的查詢（找出待認領與逾時的快照）；所有寫入都以主鍵 `WHERE id = ?` 進行，不以這個索引做範圍 UPDATE，避免與認領的加鎖順序相反而死結（2026-11-30）。
+
 > 計算方式：PENDING → RUNNING 是條件更新，計算時另持有 `mkt:audience:lock:snapshot:{id}`，所以多副本不會同時計算同一個快照；重新計算前先刪除已寫入的成員。最新快照過期被清除時，`audience.latest_snapshot_id` 一併清空（STATIC 人群需重新產生快照才能被新的引用選擇）。
 
 ### 2.8 `audience_snapshot_member` 快照成員

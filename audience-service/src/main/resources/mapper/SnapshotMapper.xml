@@ -57,19 +57,36 @@
         WHERE id = #{id} AND status IN ('PENDING', 'RUNNING')
     </update>
 
+    <!--
+      The stale sweeps find their rows with a plain (non-locking) read and then update each row by primary key,
+      re-checking the conditions. A range UPDATE on the status index locked index records before rows, the
+      opposite order of the per-row claim/progress/complete updates, and deadlocked against them.
+    -->
+    <select id="findStaleRunningIds" resultType="long">
+        SELECT id FROM audience_snapshot
+        WHERE status = 'RUNNING' AND purpose &lt;&gt; 'IMPORT' AND heartbeat_at &lt; #{before}
+        ORDER BY id LIMIT #{limit}
+    </select>
+
     <update id="resetStale">
         UPDATE audience_snapshot
         SET status = 'PENDING', error_message = 'interrupted; recomputing', updated_at = #{now},
             version = version + 1
-        WHERE status = 'RUNNING' AND purpose &lt;&gt; 'IMPORT' AND heartbeat_at &lt; #{before}
+        WHERE id = #{id} AND status = 'RUNNING' AND purpose &lt;&gt; 'IMPORT' AND heartbeat_at &lt; #{before}
     </update>
 
     <!-- an import cannot be recomputed (the ids came with the request): a silent one has died -->
-    <update id="failStaleImports">
+    <select id="findStaleImportIds" resultType="long">
+        SELECT id FROM audience_snapshot
+        WHERE status IN ('PENDING', 'RUNNING') AND purpose = 'IMPORT' AND COALESCE(heartbeat_at, created_at) &lt; #{before}
+        ORDER BY id LIMIT #{limit}
+    </select>
+
+    <update id="failStaleImport">
         UPDATE audience_snapshot
         SET status = 'FAILED', error_message = 'import interrupted', finished_at = #{now}, expire_at = #{expireAt},
             updated_at = #{now}, version = version + 1
-        WHERE status IN ('PENDING', 'RUNNING') AND purpose = 'IMPORT'
+        WHERE id = #{id} AND status IN ('PENDING', 'RUNNING') AND purpose = 'IMPORT'
           AND COALESCE(heartbeat_at, created_at) &lt; #{before}
     </update>
 

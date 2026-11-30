@@ -24,6 +24,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -318,6 +319,75 @@ class SnapshotIT extends IntegrationTestBase {
             Integer rows = jdbc.queryForObject("SELECT COUNT(*) FROM audience_snapshot_member WHERE snapshot_id = ?",
                     Integer.class, Long.parseLong(id));
             assertThat(rows).isEqualTo(expected.size());
+        }
+    }
+
+    /**
+     * The stale sweeps (run under the job lock by one replica) and the claims of other replicas touch the same rows.
+     * Both must lock the primary key before the status index; a sweep that range-locked the status index first
+     * deadlocked against claims (found in a full build, 2026-11-30).
+     */
+    @Test
+    void staleSweepsAndClaimsNeverDeadlock() throws Exception {
+        long base = 9_100_000_000_000L + ThreadLocalRandom.current().nextInt(1_000_000) * 1_000L;
+        int pending = 60;
+        Timestamp created = Timestamp.from(Instant.now());
+        // as in production most snapshots are finished, which makes the status index selective: the sweeps then
+        // scan that index (the plan that deadlocked) instead of the whole table
+        List<Object[]> finished = new ArrayList<>();
+        for (int i = 0; i < 3_000; i++) {
+            finished.add(new Object[]{base + 100_000 + i, base, created, created});
+        }
+        jdbc.batchUpdate("INSERT INTO audience_snapshot (id, audience_id, version_no, purpose, status, created_by, "
+                + "created_at, updated_at) VALUES (?, ?, 1, 'MANUAL', 'COMPLETED', 'deadlock-test', ?, ?)", finished);
+        jdbc.execute("ANALYZE TABLE audience_snapshot");
+        List<Long> ids = new ArrayList<>();
+        for (int i = 0; i < pending; i++) {
+            ids.add(base + i);
+            jdbc.update("INSERT INTO audience_snapshot (id, audience_id, version_no, purpose, status, created_by, "
+                    + "created_at, updated_at) VALUES (?, ?, 1, 'MANUAL', 'PENDING', 'deadlock-test', ?, ?)",
+                    base + i, base, created, created);
+        }
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Future<?> sweeps = pool.submit(() -> {
+                start.await();
+                for (int i = 0; i < 200; i++) {
+                    Instant now = Instant.now();
+                    snapshotRepository.resetStale(now.minus(Duration.ofMinutes(5)), now);
+                    snapshotRepository.failStaleImports(now.minus(Duration.ofMinutes(5)), now,
+                            now.plus(Duration.ofDays(30)));
+                }
+                return null;
+            });
+            List<Future<Integer>> claimers = new ArrayList<>();
+            for (int t = 0; t < 3; t++) {
+                int offset = t;
+                claimers.add(pool.submit(() -> {
+                    start.await();
+                    int claimed = 0;
+                    // claim, put back to PENDING by primary key, claim again: index entries keep moving between
+                    // the PENDING and RUNNING ranges while the sweeps scan them
+                    for (int round = 0; round < 20; round++) {
+                        for (int i = offset; i < pending; i += 3) {
+                            claimed += snapshotRepository.claim(ids.get(i), Instant.now()) ? 1 : 0;
+                            jdbc.update("UPDATE audience_snapshot SET status = 'PENDING' WHERE id = ?", ids.get(i));
+                        }
+                    }
+                    return claimed;
+                }));
+            }
+            start.countDown();
+            sweeps.get(2, TimeUnit.MINUTES);
+            int claimed = 0;
+            for (Future<Integer> claimer : claimers) {
+                claimed += claimer.get(2, TimeUnit.MINUTES);
+            }
+            assertThat(claimed).as("every claim of a pending snapshot succeeds").isEqualTo(pending * 20);
+        } finally {
+            pool.shutdownNow();
+            jdbc.update("DELETE FROM audience_snapshot WHERE audience_id = ?", base);
         }
     }
 

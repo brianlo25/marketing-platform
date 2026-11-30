@@ -21,6 +21,8 @@ import org.springframework.stereotype.Repository;
 public class MyBatisSnapshotRepository implements SnapshotRepository {
 
     static final int MEMBER_BATCH = 500;
+    /** Stale snapshots handled per sweep; more are picked up by the next run (every 5 seconds). */
+    static final int STALE_SWEEP_LIMIT = 100;
     private static final int ERROR_MESSAGE_MAX = 1000;
 
     private final SnapshotMapper mapper;
@@ -78,12 +80,21 @@ public class MyBatisSnapshotRepository implements SnapshotRepository {
 
     @Override
     public int resetStale(Instant before, Instant now) {
-        return mapper.resetStale(before, now);
+        // by primary key, one row at a time: see SnapshotMapper.xml (no range lock on the status index)
+        int reset = 0;
+        for (Long id : mapper.findStaleRunningIds(before, STALE_SWEEP_LIMIT)) {
+            reset += mapper.resetStale(id, before, now);
+        }
+        return reset;
     }
 
     @Override
     public int failStaleImports(Instant before, Instant now, Instant expireAt) {
-        return mapper.failStaleImports(before, now, expireAt);
+        int failed = 0;
+        for (Long id : mapper.findStaleImportIds(before, STALE_SWEEP_LIMIT)) {
+            failed += mapper.failStaleImport(id, before, now, expireAt);
+        }
+        return failed;
     }
 
     @Override
