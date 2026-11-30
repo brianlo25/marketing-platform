@@ -29,6 +29,7 @@
 | `outbox_message` | DB 變更與事件送出的一致性（[ADR-0001](../adr/0001-outbox-for-db-change-events.md)） | campaign、audience（保留）、reach、mock 不需要 |
 | `mq_consume_record` | 沒有業務唯一鍵可用時的消費冪等記錄 | 全部 |
 | `mq_dead_letter` | 應用層 DLQ（[ADR-0005](../adr/0005-application-level-dlq.md)） | 全部 |
+| `id_worker_lease` | Snowflake worker ID 租約（[ADR-0012](../adr/0012-snowflake-worker-id-via-database-lease.md)） | campaign、audience、reach（mock 用固定 worker ID） |
 
 **`outbox_message`**
 
@@ -75,6 +76,17 @@
 | 共通欄位 | | |
 
 索引：`idx_group_status_created (consumer_group, status, created_at)`、`idx_msg_key (msg_key)`。
+
+**`id_worker_lease`**（2026-11-30 新增，`V5__create_id_worker_lease.sql`）
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| `worker_id` | INT PK | Snowflake worker ID，0–1023。**主鍵例外**：這張表分配 Snowflake 需要的 worker ID，無法用 Snowflake 產生自己的主鍵 |
+| `owner` | VARCHAR(128) | 持有租約的實例（主機名稱＋隨機字尾） |
+| `expires_at` | DATETIME(3) | UTC，由資料庫時鐘計算；每 20 秒續約，TTL 60 秒 |
+| 共通欄位 | | `created_at`、`updated_at`、`version` |
+
+沒有其他索引：所有語句都以主鍵定位單一列。
 
 ---
 

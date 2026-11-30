@@ -24,13 +24,15 @@
 | [0001](../adr/0001-outbox-for-db-change-events.md) | DB 變更事件一律走 Outbox 表＋relay | — |
 | [0002](../adr/0002-participation-with-transactional-message.md) | 參與流程用 RocketMQ 交易訊息，Lua 扣減作為本地交易，回查扣減流水 | — |
 | [0003](../adr/0003-scheduling-task-table-and-timer-message.md) | 任務級排程用「任務表＋排程掃描」；單則延遲（勿擾、重試、加購檢查）用 RocketMQ 5 定時訊息，並以掃描補償 | — |
-| [0004](../adr/0004-snowflake-worker-id-via-redis-lease.md) | Snowflake worker ID 由 Redis 租約分配 | — |
+| [0004](../adr/0004-snowflake-worker-id-via-redis-lease.md) | ~~Snowflake worker ID 由 Redis 租約分配~~（已被 0012 取代） | — |
 | [0005](../adr/0005-application-level-dlq.md) | DLQ 以各服務的 `mq_dead_letter` 表實作查詢與重送，原生 `%DLQ%` 作最後防線 | — |
 | [0006](../adr/0006-jwt-with-spring-security-oauth2-jose.md) | JWT 使用 Spring Security OAuth2 Resource Server／JOSE（Nimbus） | 新增依賴已獲同意 |
 | [0007](../adr/0007-audience-rule-evaluation-in-memory.md) | 規則樹統一在 Java 記憶體中判斷，快照以游標分頁載入資料 | — |
 | [0008](../adr/0008-elasticsearch-read-model-sync.md) | ES 讀取模型以 Outbox 通知＋消費端回讀 MySQL 同步，external version 防亂序，重建期間雙寫 | — |
 | [0009](../adr/0009-rule-tree-to-es-candidate-query.md) | 規則樹轉成 ES 候選查詢（超集合），成員資格仍由 `RuleEvaluator` 以 MySQL 資料判斷 | — |
 | [0010](../adr/0010-container-images-and-kubernetes-layout.md) | 映像用共用 Dockerfile；Spring Cloud Kubernetes 只在 `kubernetes` profile 啟用；Kustomize base＋local／prod overlay；log 維持 pattern 格式 | 新增 `spring-cloud-starter-kubernetes-client-all`（既定技術棧） |
+| [0011](../adr/0011-operations-console-served-by-gateway.md) | 簡易營運後台為 Gateway 提供的靜態頁（原生 JavaScript），嚴格 CSP | — |
+| [0012](../adr/0012-snowflake-worker-id-via-database-lease.md) | Snowflake worker ID 改以各服務 schema 的 `id_worker_lease` 租約分配（取代 0004） | prod MySQL 須提交即持久 |
 
 ## 3. 對 PRD 的釐清（待確認）
 

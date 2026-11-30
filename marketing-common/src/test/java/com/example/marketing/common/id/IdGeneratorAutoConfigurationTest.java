@@ -27,21 +27,21 @@ class IdGeneratorAutoConfigurationTest {
     }
 
     @Test
-    void failsFastWithoutWorkerIdOrRedis() {
+    void failsFastWithoutWorkerIdOrDatabase() {
         runner.run(context -> assertThat(context).hasFailed()
                 .getFailure().rootCause().hasMessageContaining("mkt.id.worker-id"));
     }
 
     @Test
-    void failsFastWithoutWorkerIdWhenRedisIsNotOnClasspath() {
-        runner.withClassLoader(new FilteredClassLoader("org.springframework.data.redis"))
+    void failsFastWithoutWorkerIdWhenMyBatisIsNotOnClasspath() {
+        runner.withClassLoader(new FilteredClassLoader("org.mybatis.spring"))
                 .run(context -> assertThat(context).hasFailed()
                         .getFailure().rootCause().hasMessageContaining("mkt.id.worker-id"));
     }
 
     @Test
-    void fixedWorkerIdWorksWithoutRedisOnClasspath() {
-        runner.withClassLoader(new FilteredClassLoader("org.springframework.data.redis"))
+    void fixedWorkerIdWorksWithoutMyBatisOnClasspath() {
+        runner.withClassLoader(new FilteredClassLoader("org.mybatis.spring"))
                 .withPropertyValues("mkt.id.worker-id=3")
                 .run(context -> assertThat(context).hasSingleBean(IdGenerator.class));
     }

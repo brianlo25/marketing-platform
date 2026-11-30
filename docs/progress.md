@@ -23,6 +23,15 @@
 
 ## 已完成
 
+### Snowflake worker ID 改用資料庫租約（2026-11-30，ADR-0012 取代 ADR-0004）
+
+- **原因**：以「不能產生重複 ID」為第一優先重新評估。Redis 的持久化與非同步複製可能讓租約憑空消失（最多 20 秒的重疊窗口），且 Redis 不可用時無法產生 ID；改在各服務自己的 MySQL schema 保存租約，提交後即持久化，也不多一個失敗點。
+- **實作**：`id_worker_lease` 表（campaign／audience／reach 的 `V5__create_id_worker_lease.sql`，主鍵為 worker ID）；`LeaseWorkerIdProvider`（租約生命週期，與儲存無關）＋`WorkerLeaseStore`＋`MyBatisWorkerLeaseStore`（SQL 在 `mapper/common/WorkerLeaseMapper.xml`，到期用資料庫時鐘）。移除 Redis 實作與 `CommonRedisKeys`。TTL 60 秒、每 20 秒續約、40 秒停用不變；mock-service 仍用固定 worker ID。
+- **測試**：`DatabaseLeaseWorkerIdProviderIT`（12 個，真實 MySQL＋實際部署的 migration；包含 8 個實例同時搶同一個 ID 只有 1 個成功、過期後才可接手、斷線超過租約後恢復）；`IdGeneratorAutoConfigurationTest` 改為資料庫版；各服務 `*ApplicationIT` 改為檢查資料庫租約。
+- **建置**：全量 `mvn clean verify` 中 common、gateway、campaign 通過；audience 因既有的快照清理死結失敗（見下一節，另一個 commit 修正），修正後 `audience-service,reach-service,mock-service` 重跑通過。合計 345 個測試、0 失敗。
+- **prod 前提**（ADR-0012）：MySQL 須提交即持久（`innodb_flush_log_at_trx_commit=1`、`sync_binlog=1`），主從切換不可遺失已提交的交易。
+- 文件：ADR-0012、ADR-0004 標為已取代、`02-erd`、`05-redis-keys`、`01-architecture`、`design/README`、`IMPLEMENTATION.md`。
+
 ### Snowflake worker ID 租約在 Redis 恢復後自動取回（2026-11-30，ADR-0004 實作補充）
 
 - **問題**：續約時 key 不存在也被當成「被別人取得」而永久停用。Redis 斷線超過 60 秒（租約 TTL）時 key 會過期，恢復後所有服務的所有實例都停止產生 ID，readiness DOWN 但 K8s 不會重啟，需手動重啟。

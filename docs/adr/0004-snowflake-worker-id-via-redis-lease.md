@@ -1,6 +1,6 @@
 # ADR-0004：Snowflake worker ID 以 Redis 租約分配
 
-- 狀態：已接受（2026-11-27）
+- 狀態：已被 [ADR-0012](0012-snowflake-worker-id-via-database-lease.md) 取代（2026-11-30）；原為已接受（2026-11-27）
 - 日期：2026-11-27
 
 ## 背景

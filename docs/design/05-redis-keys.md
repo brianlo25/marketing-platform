@@ -102,7 +102,7 @@ ARGV    = channel, globalCap, channelCap, countsTowardGlobal(1/0), ttlSeconds, m
 
 | Key | 型別 | 值 | TTL | 說明 |
 |---|---|---|---|---|
-| `mkt:common:worker:{service}:{workerId}` | STRING | Pod 名稱＋啟動時間 | 60 秒，每 20 秒續約 | Snowflake worker ID 租約（[ADR-0004](../adr/0004-snowflake-worker-id-via-redis-lease.md)） |
+| ~~`mkt:common:worker:{service}:{workerId}`~~ | — | — | — | 已移除（2026-11-30）：worker ID 租約改存在各服務的 `id_worker_lease` 表（[ADR-0012](../adr/0012-snowflake-worker-id-via-database-lease.md)） |
 
 ### 5.1 Elasticsearch 相關（audience、reach，common 實作）
 

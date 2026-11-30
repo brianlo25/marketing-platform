@@ -310,3 +310,10 @@
 - 使用者問 Redis 掛掉會不會產生重複 ID。讀程式後回答：單純斷線不會（40 秒停用 < 60 秒 TTL）；Redis 遺失資料時有最多 20 秒的重疊窗口；另外發現斷線超過 60 秒後所有實例會永久停用、不會自動恢復。使用者選擇先修後者。
 - 續約腳本改為原子分辨三種情況，key 不存在時在同一個腳本內 `SET NX` 取回。沒有擴大範圍：「key 被別人持有」維持永久停用，資料遺失的重疊窗口也沒有處理，兩者記在 ADR-0004 的限制。
 - 新測試先在修正前的實作上執行，確認會失敗（2 個失敗，防護性的第三個在兩種實作都通過），再還原修正。
+
+## 2026-11-30 — Snowflake worker ID 改用資料庫租約（ADR-0012）
+
+- 使用者問「如果不能重複，選 E（DB 表）是否較好」。比較後的結論是：E 的持久性較好（InnoDB 提交即持久，Redis 為每秒 fsync 與非同步複製），而且 ID 本來就要寫進 MySQL，不多一個失敗點；ADR-0004 當初以「較重」排除 E 的理由不夠充分。也說明兩者都無法消除程序長時間停頓的風險（Snowflake 無法做 fencing）。使用者決定改用 E。
+- 把租約生命週期抽成與儲存無關的 `LeaseWorkerIdProvider`，沿用剛修好的「取回」語意；儲存改為 MySQL 的單列條件語句（`INSERT IGNORE`、條件 `UPDATE`），依賴 Connector/J 預設的 found-rows 計數，在 mapper XML 註明。
+- 租約表的主鍵是 worker ID，不是 Snowflake：用 Snowflake 分配 Snowflake 自己的 worker ID 是循環依賴，例外記在 ADR-0012 與 ERD。
+- 整合測試直接讀服務的 migration 建表，並檢查三個服務的 migration 內容相同，避免測試用的 DDL 與實際部署的不一致。

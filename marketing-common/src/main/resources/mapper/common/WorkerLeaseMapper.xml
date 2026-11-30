@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  Snowflake worker ID leases (ADR-0012). Times use the database clock so that instances with skewed clocks agree
+  on expiry. Row counts rely on Connector/J's default "found rows" semantics: an UPDATE reports the rows its WHERE
+  matched, and INSERT IGNORE reports 0 when the key exists.
+-->
+<mapper namespace="com.example.marketing.common.id.WorkerLeaseMapper">
+
+    <sql id="expiresAt">TIMESTAMPADD(MICROSECOND, #{ttlMillis} * 1000, UTC_TIMESTAMP(3))</sql>
+
+    <insert id="insertIfAbsent">
+        INSERT IGNORE INTO id_worker_lease (worker_id, owner, expires_at, created_at, updated_at, version)
+        VALUES (#{workerId}, #{owner}, <include refid="expiresAt"/>, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 0)
+    </insert>
+
+    <update id="takeOverExpired">
+        UPDATE id_worker_lease
+        SET owner = #{owner}, expires_at = <include refid="expiresAt"/>, updated_at = UTC_TIMESTAMP(3),
+            version = version + 1
+        WHERE worker_id = #{workerId} AND expires_at &lt; UTC_TIMESTAMP(3)
+    </update>
+
+    <update id="extend">
+        UPDATE id_worker_lease
+        SET expires_at = <include refid="expiresAt"/>, updated_at = UTC_TIMESTAMP(3), version = version + 1
+        WHERE worker_id = #{workerId} AND owner = #{owner}
+    </update>
+
+    <delete id="release">
+        DELETE FROM id_worker_lease WHERE worker_id = #{workerId} AND owner = #{owner}
+    </delete>
+
+    <select id="findOwner" resultType="string">
+        SELECT owner FROM id_worker_lease WHERE worker_id = #{workerId}
+    </select>
+</mapper>

@@ -3,7 +3,7 @@
 | 項目 | 內容 |
 |---|---|
 | 用途 | 每份 ADR 的決定，實作在哪個模組、哪個 class、第幾行 |
-| 對應版本 | commit `51b474b`（2026-11-30），ADR-0004 列已更新到租約自動恢復的修正；之後修改程式時行號可能位移，以 class 與方法名稱為準 |
+| 對應版本 | commit `51b474b`（2026-11-30）；ADR-0004／0012 兩節已更新到 worker ID 改用資料庫租約的版本；之後修改程式時行號可能位移，以 class 與方法名稱為準 |
 | 路徑 | 連結相對於本檔（`docs/adr/`）；行號寫成 `L80` 或 `L80–88` |
 
 模組簡稱：**common** = `marketing-common`、**gateway** = `marketing-gateway`、**campaign** / **audience** / **reach** / **mock** = 各 `*-service`。
@@ -15,7 +15,7 @@
 | [0001](0001-outbox-for-db-change-events.md) | DB 變更事件用 Outbox | common（各服務使用） | `OutboxWriter`、`OutboxRelay` |
 | [0002](0002-participation-with-transactional-message.md) | 參與使用交易訊息 | campaign | `ParticipationService`、`RocketMqParticipationMessenger`、`participate.lua` |
 | [0003](0003-scheduling-task-table-and-timer-message.md) | 任務表排程＋定時訊息 | reach、campaign | `TaskScheduler`、`CampaignLifecycleJob`、`RetryService` |
-| [0004](0004-snowflake-worker-id-via-redis-lease.md) | Snowflake worker ID 用 Redis 租約 | common | `RedisLeaseWorkerIdProvider`、`SnowflakeIdGenerator` |
+| [0004](0004-snowflake-worker-id-via-redis-lease.md) | ~~Snowflake worker ID 用 Redis 租約~~（已被 0012 取代；Snowflake 位元配置仍有效） | common | `SnowflakeIdGenerator` |
 | [0005](0005-application-level-dlq.md) | 應用層 DLQ | common | `MqConsumerSupport`、`DeadLetterController` |
 | [0006](0006-jwt-with-spring-security-oauth2-jose.md) | JWT（spring-security-oauth2-jose） | gateway、mock、common | `TokenVerifier`、`IdentityFilter`、`MockTokenController`、`AdminAuthInterceptor` |
 | [0007](0007-audience-rule-evaluation-in-memory.md) | 規則樹在記憶體判斷 | audience | `RuleNode`、`RuleEvaluator`、`SnapshotWorker` |
@@ -23,6 +23,7 @@
 | [0009](0009-rule-tree-to-es-candidate-query.md) | 規則樹轉 ES 候選查詢 | audience | `EsRuleQueryTranslator`、`EsCandidateSearch`、`EstimateService` |
 | [0010](0010-container-images-and-kubernetes-layout.md) | 容器映像與 K8s 結構 | deploy | `Dockerfile`、Kustomize base／overlays |
 | [0011](0011-operations-console-served-by-gateway.md) | Gateway 提供的營運後台 | gateway | `ConsoleFilter`、`static/console/` |
+| [0012](0012-snowflake-worker-id-via-database-lease.md) | Snowflake worker ID 改用資料庫租約 | common（campaign、audience、reach 建表） | `LeaseWorkerIdProvider`、`MyBatisWorkerLeaseStore` |
 
 ---
 
@@ -69,19 +70,15 @@
 | 補償：每分鐘重送逾期的延後與重試 | `RetryService.compensateDeferred()` L117、`compensate()` L137；排程 `ReachJobScheduler` L33–35、L39–41 | |
 | 測試 | `CampaignLifecycleIT`（campaign）、`ScheduledReachIT`、`EventReachIT`、`ReachJobSchedulerTest`（reach） | |
 
-## ADR-0004：Snowflake worker ID 用 Redis 租約
+## ADR-0004：Snowflake worker ID 用 Redis 租約（已被 ADR-0012 取代）
+
+worker ID 的分配已改為資料庫租約，Redis 實作（`RedisLeaseWorkerIdProvider`、`CommonRedisKeys`）已移除，見 [ADR-0012](#adr-0012snowflake-worker-id-改用資料庫租約)。以下 Snowflake 本身的設計仍然有效：
 
 | 決策要點 | 實作位置 | 說明 |
 |---|---|---|
-| 1. `SET mkt:common:worker:{service}:{id} NX EX 60` 取得 ID | common [`RedisLeaseWorkerIdProvider.start()`](../../marketing-common/src/main/java/com/example/marketing/common/id/RedisLeaseWorkerIdProvider.java#L104) L104（`setIfAbsent` L113）；key [`CommonRedisKeys.workerLease()`](../../marketing-common/src/main/java/com/example/marketing/common/id/CommonRedisKeys.java#L14) L14 | 從隨機起點依序嘗試 |
-| 2. 每 20 秒續約（Lua 比對擁有者） | 續約腳本 `RENEW` L52–63（回傳值常數 L42–46）、`renew()` L155（呼叫 L160）、`startRenewer()` L219 | |
-| 實作補充：key 不見時原子取回，Redis 恢復後自動恢復 | `RENEW` L58–60（回傳 `RECLAIMED`）；`renew()` L155 | 2026-11-30；key 被別的實例持有時仍停用 |
-| 2. 超過 40 秒未續約 → 停止產生 ID、readiness DOWN | `isLeaseValid()` L141；health indicator [`IdGeneratorAutoConfiguration.idGeneratorHealthIndicator()`](../../marketing-common/src/main/java/com/example/marketing/common/id/IdGeneratorAutoConfiguration.java#L103) L103 | |
-| 時間設定 60s／20s／40s | [`IdGeneratorProperties`](../../marketing-common/src/main/java/com/example/marketing/common/id/IdGeneratorProperties.java#L16) L21–23 | |
 | 3. 41 bits 毫秒、epoch 2026-01-01、12 bits 序號 | [`SnowflakeIdGenerator`](../../marketing-common/src/main/java/com/example/marketing/common/id/SnowflakeIdGenerator.java#L12) L12：`EPOCH_MILLIS` L17、`SEQUENCE_BITS` L19、`nextId()` L40 | |
 | 4. 時鐘回撥 ≤ 5ms 等待、> 5ms 例外 | 同上 `MAX_BACKWARD_MILLIS` L22、判斷 L45–47、`waitUntilAtLeast()` L78 | |
-| 自動設定（固定 ID／Redis 租約） | `IdGeneratorAutoConfiguration` L35：`FixedWorkerIdConfiguration` L48、`RedisLeaseWorkerIdConfiguration` L64 | |
-| 測試 | `SnowflakeIdGeneratorTest`、`RedisLeaseWorkerIdProviderIT`（含 `reclaimsTheLeaseWhenRedisLostTheKey`、`resumesAfterAnOutageLongerThanTheLease`、`neverTakesAKeyThatAnotherInstanceAcquiredMeanwhile`）、`IdGeneratorAutoConfigurationTest`（common） | |
+| 測試 | `SnowflakeIdGeneratorTest`（common） | |
 
 ## ADR-0005：應用層 DLQ
 
@@ -178,6 +175,20 @@
 | 測試 | [`ConsoleFilterTest`](../../marketing-gateway/src/test/java/com/example/marketing/gateway/web/ConsoleFilterTest.java)、[`GatewayConsoleIT`](../../marketing-gateway/src/test/java/com/example/marketing/gateway/GatewayConsoleIT.java)（走訪所有 import） | 另以 headless Chrome 實測（progress） |
 
 ---
+
+## ADR-0012：Snowflake worker ID 改用資料庫租約
+
+| 決策要點 | 實作位置 | 說明 |
+|---|---|---|
+| 1. 各服務 schema 的 `id_worker_lease` | campaign／audience／reach 的 `V5__create_id_worker_lease.sql`（[campaign](../../campaign-service/src/main/resources/db/migration/V5__create_id_worker_lease.sql)、[audience](../../audience-service/src/main/resources/db/migration/V5__create_id_worker_lease.sql)、[reach](../../reach-service/src/main/resources/db/migration/V5__create_id_worker_lease.sql)） | 三份內容相同（有測試檢查）；主鍵為 worker ID |
+| 2. 到期用資料庫時鐘 | [`WorkerLeaseMapper.xml`](../../marketing-common/src/main/resources/mapper/common/WorkerLeaseMapper.xml#L10) `expiresAt` L10（`UTC_TIMESTAMP(3)`） | |
+| 3. 取得：`INSERT IGNORE`，否則接手已過期的 | [`MyBatisWorkerLeaseStore.acquire()`](../../marketing-common/src/main/java/com/example/marketing/common/id/MyBatisWorkerLeaseStore.java#L26) L26；SQL `insertIfAbsent` L12、`takeOverExpired` L17；從隨機起點嘗試 [`LeaseWorkerIdProvider.start()`](../../marketing-common/src/main/java/com/example/marketing/common/id/LeaseWorkerIdProvider.java#L71) L71（L79） | |
+| 4. 續約：延長／整列消失時取回／被持有則停用 | `MyBatisWorkerLeaseStore.renew()` L33；SQL `extend` L24；`LeaseWorkerIdProvider.renew()` L118（`RECLAIMED` L126、`TAKEN` L132）；結果列舉 [`WorkerLeaseStore.Renewal`](../../marketing-common/src/main/java/com/example/marketing/common/id/WorkerLeaseStore.java#L29) L29 | |
+| 5. 超過 40 秒未續約 → 停止產生 ID、readiness DOWN | `LeaseWorkerIdProvider.isLeaseValid()` L106、`workerId()` L92；[`IdGeneratorAutoConfiguration.idGeneratorHealthIndicator()`](../../marketing-common/src/main/java/com/example/marketing/common/id/IdGeneratorAutoConfiguration.java#L104) L104；時間設定 [`IdGeneratorProperties`](../../marketing-common/src/main/java/com/example/marketing/common/id/IdGeneratorProperties.java#L16) L21–23 | 60s／20s／40s 不變 |
+| 6. 關機時釋放 | `LeaseWorkerIdProvider.close()` L163（L173）；SQL `release` L30 | |
+| 7. 程式結構與自動設定 | `IdGeneratorAutoConfiguration`：`DatabaseLeaseWorkerIdConfiguration` L64（建立 store L77）、`FixedWorkerIdConfiguration` L48（mock-service）、缺少兩者時啟動失敗 `MISSING_WORKER_ID` L37；[`WorkerLeaseMapper`](../../marketing-common/src/main/java/com/example/marketing/common/id/WorkerLeaseMapper.java#L10) L10 | |
+| 8. prod MySQL 須提交即持久 | 部署前提，無程式；本機 `deploy/docker-compose.yml` L28–31 為每秒 fsync（只限本機） | |
+| 測試 | [`DatabaseLeaseWorkerIdProviderIT`](../../marketing-common/src/test/java/com/example/marketing/common/id/DatabaseLeaseWorkerIdProviderIT.java#L149)：同時搶同一個 ID 只有 1 個成功 L149、過期後才可接手 L138、整列消失時取回 L207、斷線超過租約後恢復 L221、不搶回被接手的租約 L241 等 12 個；`IdGeneratorAutoConfigurationTest`；各服務 `*ApplicationIT.idGeneratorUsesDatabaseWorkerLease()` | 使用真實 MySQL 與實際部署的 migration |
 
 ## 與 ADR 不一致或未完成的地方
 

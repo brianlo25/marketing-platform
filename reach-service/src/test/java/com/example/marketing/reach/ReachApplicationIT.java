@@ -3,7 +3,6 @@ package com.example.marketing.reach;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.example.marketing.common.error.CommonErrorCode;
-import com.example.marketing.common.id.CommonRedisKeys;
 import com.example.marketing.common.id.IdGenerator;
 import com.example.marketing.common.id.SnowflakeIdGenerator;
 import com.example.marketing.reach.support.IntegrationTestBase;
@@ -13,7 +12,6 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.client.TestRestTemplate;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -35,9 +33,6 @@ class ReachApplicationIT extends IntegrationTestBase {
     @Autowired
     private IdGenerator idGenerator;
 
-    @Autowired
-    private StringRedisTemplate redis;
-
     @Test
     void readinessAndLivenessProbesAreUp() {
         ResponseEntity<String> readiness = rest.getForEntity("/actuator/health/readiness", String.class);
@@ -53,7 +48,8 @@ class ReachApplicationIT extends IntegrationTestBase {
         List<String> tables = jdbc.queryForList(
                 "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()", String.class);
 
-        assertThat(tables).contains("outbox_message", "mq_consume_record", "mq_dead_letter", "flyway_schema_history");
+        assertThat(tables).contains("outbox_message", "mq_consume_record", "mq_dead_letter", "id_worker_lease",
+                "flyway_schema_history");
     }
 
     @Test
@@ -73,11 +69,12 @@ class ReachApplicationIT extends IntegrationTestBase {
     }
 
     @Test
-    void idGeneratorUsesRedisWorkerLease() {
+    void idGeneratorUsesDatabaseWorkerLease() {
         int workerId = SnowflakeIdGenerator.decode(idGenerator.nextId()).workerId();
 
-        String lease = CommonRedisKeys.workerLease("reach-service", workerId);
-        assertThat(redis.hasKey(lease)).isTrue();
-        assertThat(redis.getExpire(lease)).isPositive();
+        // ADR-0012: the lease row of this instance, not yet expired by the database clock
+        Integer live = jdbc.queryForObject("SELECT COUNT(*) FROM id_worker_lease WHERE worker_id = ? "
+                + "AND owner <> '' AND expires_at > UTC_TIMESTAMP(3)", Integer.class, workerId);
+        assertThat(live).isEqualTo(1);
     }
 }

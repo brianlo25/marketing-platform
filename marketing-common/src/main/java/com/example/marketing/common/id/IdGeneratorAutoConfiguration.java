@@ -15,27 +15,27 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.NoneNestedConditions;
-import org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * Creates the {@link IdGenerator} (ADR-0004). The worker ID comes from {@code mkt.id.worker-id} when set,
- * otherwise from a Redis lease. Services without Redis must set a fixed worker ID; the gateway disables the
- * generator with {@code mkt.id.enabled=false}.
+ * Creates the {@link IdGenerator} (ADR-0004, ADR-0012). The worker ID comes from {@code mkt.id.worker-id} when
+ * set, otherwise from a lease in the service's own database ({@code id_worker_lease}). Services without MyBatis
+ * must set a fixed worker ID; the gateway disables the generator with {@code mkt.id.enabled=false}.
  *
- * <p>Each strategy lives in its own configuration class so that Redis types are only touched when Spring Data
- * Redis is on the classpath (mock-service has no Redis).
+ * <p>Each strategy lives in its own configuration class so that MyBatis types are only touched when MyBatis is on
+ * the classpath.
  */
-@AutoConfiguration(after = {RedisAutoConfiguration.class, BusinessClockAutoConfiguration.class})
+@AutoConfiguration(after = BusinessClockAutoConfiguration.class,
+        afterName = "org.mybatis.spring.boot.autoconfigure.MybatisAutoConfiguration")
 @ConditionalOnProperty(prefix = "mkt.id", name = "enabled", havingValue = "true", matchIfMissing = true)
 @EnableConfigurationProperties(IdGeneratorProperties.class)
 public class IdGeneratorAutoConfiguration {
 
     static final String MISSING_WORKER_ID =
-            "Snowflake worker id needs either mkt.id.worker-id or a Redis connection (ADR-0004)";
+            "Snowflake worker id needs either mkt.id.worker-id or a database with MyBatis (ADR-0012)";
 
     @Bean
     @ConditionalOnMissingBean
@@ -55,33 +55,34 @@ public class IdGeneratorAutoConfiguration {
     }
 
     /**
-     * A Redis lease provider is a {@code SmartLifecycle}: the context acquires the lease once all singletons
-     * exist and releases it on shutdown (see {@link RedisLeaseWorkerIdProvider}).
+     * A lease provider is a {@code SmartLifecycle}: the context acquires the lease once all singletons exist (after
+     * Flyway has created {@code id_worker_lease}) and releases it on shutdown (see {@link LeaseWorkerIdProvider}).
      */
     @Configuration(proxyBeanMethods = false)
     @Conditional(WorkerIdPropertyAbsent.class)
-    @ConditionalOnClass(name = "org.springframework.data.redis.core.StringRedisTemplate")
-    static class RedisLeaseWorkerIdConfiguration {
+    @ConditionalOnClass(name = "org.mybatis.spring.SqlSessionTemplate")
+    static class DatabaseLeaseWorkerIdConfiguration {
 
         @Bean
         @ConditionalOnMissingBean
         public WorkerIdProvider workerIdProvider(
                 IdGeneratorProperties properties,
-                ObjectProvider<org.springframework.data.redis.core.StringRedisTemplate> redis,
+                ObjectProvider<org.mybatis.spring.SqlSessionTemplate> sqlSessionTemplate,
                 Clock clock,
                 @Value("${spring.application.name}") String service) {
-            org.springframework.data.redis.core.StringRedisTemplate template = redis.getIfAvailable();
+            org.mybatis.spring.SqlSessionTemplate template = sqlSessionTemplate.getIfAvailable();
             if (template == null) {
                 throw new IllegalStateException(MISSING_WORKER_ID);
             }
-            return new RedisLeaseWorkerIdProvider(template, service, ownerName(),
+            WorkerLeaseStore store = new MyBatisWorkerLeaseStore(template.getMapper(WorkerLeaseMapper.class));
+            return new LeaseWorkerIdProvider(store, service, ownerName(),
                     properties.leaseTtl(), properties.renewInterval(), properties.maxStaleness(), clock);
         }
     }
 
     @Configuration(proxyBeanMethods = false)
     @Conditional(WorkerIdPropertyAbsent.class)
-    @ConditionalOnMissingClass("org.springframework.data.redis.core.StringRedisTemplate")
+    @ConditionalOnMissingClass("org.mybatis.spring.SqlSessionTemplate")
     static class MissingWorkerIdConfiguration {
 
         @Bean

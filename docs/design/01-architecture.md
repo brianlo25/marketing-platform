@@ -572,7 +572,7 @@ namespace: marketing
 
 | 項目 | 約定 |
 |---|---|
-| ID | Snowflake 64-bit（41 位毫秒時間、10 位 worker、12 位序號），epoch `2026-01-01T00:00:00Z`；worker ID 以 Redis 租約分配，見 [ADR-0004](../adr/0004-snowflake-worker-id-via-redis-lease.md)。JSON 中一律以**字串**輸出，避免 JavaScript 精度問題 |
+| ID | Snowflake 64-bit（41 位毫秒時間、10 位 worker、12 位序號），epoch `2026-01-01T00:00:00Z`；worker ID 以各服務 schema 的 `id_worker_lease` 租約分配，見 [ADR-0012](../adr/0012-snowflake-worker-id-via-database-lease.md)（取代 ADR-0004 的 Redis 租約）。JSON 中一律以**字串**輸出，避免 JavaScript 精度問題 |
 | 時間 | DB 使用 `DATETIME(3)` 存 UTC；API 輸入接受帶偏移的 ISO-8601，輸出統一為 `+08:00` |
 | 金額 | DB `DECIMAL(18,2)`、Java `BigDecimal`、JSON number；Redis 內以「分」為整數 |
 | 分頁 | 管理端列表：`page`（從 1 開始）＋`size`（≤ 100），回傳 `{items, total, page, size}`；大量資料（快照成員、站內信、訊息明細）：游標 `cursor`＋`size`，回傳 `{items, nextCursor}` |
