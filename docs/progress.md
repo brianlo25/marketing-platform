@@ -23,6 +23,13 @@
 
 ## 已完成
 
+### 本機停止腳本改為正常關機（2026-11-30）
+
+- **問題**：`scripts/run-local.sh stop` 以 `kill` 結束服務，在 Windows（Git Bash）會直接終止 `java.exe`，Spring 的正常關機流程不會執行：worker ID 租約沒有釋放（留下過期列，60 秒後可被接手，不影響正確性）、處理中的請求被中斷、RocketMQ 要等心跳逾時才重新分配 queue。
+- **修正**：五個服務的 `application-local.yml` 開放 `/actuator/shutdown`（只限 local profile；K8s 使用 `kubernetes` profile 並以 SIGTERM 停止）；`stop` 依 Gateway → reach → campaign → audience → mock 送出關機請求，每個最多等 45 秒，沒回應或逾時才 `kill`，輸出會標明是正常停止或強制終止。
+- **驗證**：以舊設定執行中的服務走強制終止路徑；重新打包後五個服務都記錄 `Graceful shutdown complete`，共約 10 秒，執行中的租約在關機時刪除。
+- 本機風險：shutdown 端點沒有驗證，任何能連到本機 port 的程式都能關閉服務；只在 local profile 開放，視為本機開發可接受。
+
 ### worker ID 租約被接手時自動換 ID（2026-11-30，ADR-0012 實作補充）
 
 - **原因**：續約得到 `TAKEN`（租約過期後被新實例接手）時原本永久停用。停用實例的 HTTP 流量會被移走，但 Pod 不會重啟，MQ 消費與排程仍持續執行並在需要新 ID 時失敗，連寫入應用層 DLQ 也會失敗；若重試佇列（預設 1 個 queue）分配給它，整個 group 的重試都會進原生 `%DLQ%`。

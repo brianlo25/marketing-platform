@@ -4,7 +4,7 @@
 #   docker compose -f deploy/docker-compose.yml up -d     # infrastructure first
 #   scripts/run-local.sh start      # builds the jars when missing, starts 5 services, waits for readiness
 #   scripts/run-local.sh status
-#   scripts/run-local.sh stop
+#   scripts/run-local.sh stop       # graceful (/actuator/shutdown, local profile), kill as a fallback
 #
 # Logs: logs/<service>.log. JVM heap per service: HEAP (default 384m).
 set -euo pipefail
@@ -50,12 +50,41 @@ start() {
   done
 }
 
+# Gateway first (no new traffic), mock-service last (the others call it).
+STOP_ORDER=(marketing-gateway reach-service campaign-service audience-service mock-service)
+STOP_WAIT_SECONDS=45
+
+alive() { kill -0 "$1" 2>/dev/null; }
+
+# Graceful stop through /actuator/shutdown (local profile): Spring stops the web server and MQ consumers and
+# releases the Snowflake worker-id lease. A plain `kill` on Windows ends java.exe at once, skipping all of that.
+# Falls back to kill when a service does not answer or does not exit within STOP_WAIT_SECONDS.
 stop() {
-  for service in "${SERVICES[@]}"; do
-    if [[ -f "logs/$service.pid" ]]; then
-      kill "$(cat "logs/$service.pid")" 2>/dev/null && echo "stopped $service" || true
+  local pending=()
+  for service in "${STOP_ORDER[@]}"; do
+    [[ -f "logs/$service.pid" ]] || continue
+    if curl -fsS -m 5 -X POST "http://localhost:${PORTS[$service]}/actuator/shutdown" >/dev/null 2>&1; then
+      pending+=("$service")
+    else
+      kill "$(cat "logs/$service.pid")" 2>/dev/null || true
       rm -f "logs/$service.pid"
+      echo "killed $service (no answer to /actuator/shutdown)"
     fi
+  done
+  for service in "${pending[@]}"; do
+    local pid
+    pid="$(cat "logs/$service.pid")"
+    for _ in $(seq 1 "$STOP_WAIT_SECONDS"); do
+      if ! alive "$pid"; then
+        rm -f "logs/$service.pid"
+        echo "stopped $service"
+        continue 2
+      fi
+      sleep 1
+    done
+    kill "$pid" 2>/dev/null || true
+    rm -f "logs/$service.pid"
+    echo "killed $service (still running ${STOP_WAIT_SECONDS}s after /actuator/shutdown)"
   done
 }
 

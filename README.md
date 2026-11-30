@@ -59,7 +59,7 @@ scripts/run-local.sh status
 - 只啟動單一服務：`./mvnw -pl campaign-service spring-boot:run -Dspring-boot.run.profiles=local`。
 - OpenAPI：各服務的 `http://localhost:<port>/swagger-ui.html`。
 - **營運後台**：`http://localhost:8080/console/`（PLT-014、ADR-0011）。在「登入身分」按「一鍵建立 demo 三個身分」取得營運、審核主管、系統管理員的開發用 token（只在 local），之後依首頁的「Demo 流程」操作：建立人群 → 建立活動 → 切換審核主管核准 → 建立觸達 → 「用戶模擬」頁開啟／點擊推播、領券、下單 → 查看成效。後台是 Gateway 的靜態頁（原生 JavaScript，不需要 Node.js），所有操作都呼叫同一組 API；關閉方式：`MKT_GATEWAY_CONSOLE_ENABLED=false`。
-- 停止：`scripts/run-local.sh stop`、`docker compose -f deploy/docker-compose.yml down`。
+- 停止：`scripts/run-local.sh stop`（依序呼叫各服務的 `/actuator/shutdown` 正常關機，釋放 worker ID 租約、關閉 MQ consumer；沒回應或 45 秒內未結束才強制終止；這個端點只在 local profile 開放）、`docker compose -f deploy/docker-compose.yml down`。
 
 ## Demo
 

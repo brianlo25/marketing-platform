@@ -5,3 +5,15 @@ spring:
     import:
       - optional:file:./deploy/.env[.properties]
       - optional:file:../deploy/.env[.properties]
+
+# scripts/run-local.sh stop asks for a graceful shutdown through this endpoint, so leases, MQ consumers and the
+# web server close properly (on Windows `kill` ends java.exe at once). Local profile only: Kubernetes uses the
+# "kubernetes" profile and stops pods with SIGTERM.
+management:
+  endpoint:
+    shutdown:
+      enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,shutdown
