@@ -53,3 +53,8 @@ CLAUDE.md 6.7 加入 Elasticsearch 作為查詢與分析的讀取模型（`mkt_u
 - 版本號依賴各副本的時鐘：時鐘偏差小於兩次讀取的間隔時才能完全避免亂序覆蓋；偏差造成的短暫不一致會在下一次變更或重建時修正（PRD R10）。
 - 行為事件量大時，每個事件都會觸發一次用戶文件重寫；本期接受。若成為瓶頸，可在消費端合併同一用戶的連續事件（同一批 MQ 訊息內去重），不影響正確性。
 - 每個使用 ES 的服務 schema 都要有 `es_rebuild_job` 表。
+
+## 實作補充（2026-11-30）
+
+- **重建開始前的等待是 6 秒，不是決定第 3 點寫的 5 秒**：`EsProperties.rebuildStartDelay` 預設 6 秒，寫入目標快取 `writeTargetCacheTtl` 預設 5 秒。第 3 點的正確性條件是「等待時間 ≥ 快取 TTL」：等到所有副本的快取都已過期、開始同時寫入 `_rebuild` 的 index 之後，才讀取 MySQL。等待時間剛好等於 TTL 時，快取在邊界時刻仍可能有效，所以多留 1 秒餘裕。兩個值都可設定，調整 TTL 時必須同時保持 `rebuildStartDelay > writeTargetCacheTtl`。
+
