@@ -176,18 +176,53 @@ class DatabaseLeaseWorkerIdProviderIT {
     }
 
     @Test
-    void stopsGeneratingWhenLeaseIsTakenByAnotherInstance() {
+    void switchesToAnotherWorkerIdWhenItsLeaseIsTaken() {
         LeaseWorkerIdProvider provider = provider("owner-1", Clock.systemUTC());
+        SnowflakeIdGenerator generator = new SnowflakeIdGenerator(provider);
         int workerId = provider.workerId();
 
         jdbc.update("UPDATE id_worker_lease SET owner = 'someone-else' WHERE worker_id = ?", workerId);
         provider.renew();
 
-        assertThat(provider.isLeaseValid()).isFalse();
-        assertThatThrownBy(provider::workerId).isInstanceOf(IllegalStateException.class);
-        // the foreign lease must not be deleted on close
+        int switched = provider.workerId();
+        assertThat(switched).as("the taken worker id is never used again").isNotEqualTo(workerId);
+        assertThat(provider.isLeaseValid()).isTrue();
+        assertThat(owner(switched)).isEqualTo("owner-1");
+        assertThat(SnowflakeIdGenerator.decode(generator.nextId()).workerId()).isEqualTo(switched);
+        // the other instance keeps its lease, also when this one shuts down
+        assertThat(owner(workerId)).isEqualTo("someone-else");
         provider.close();
         assertThat(owner(workerId)).isEqualTo("someone-else");
+        assertThat(owner(switched)).as("the new lease is released").isNull();
+    }
+
+    @Test
+    void staysDisabledWhileNoWorkerIdIsFreeAndResumesWhenOneIs() {
+        LeaseWorkerIdProvider provider = provider("owner-1", Clock.systemUTC());
+        int workerId = provider.workerId();
+        // every other worker id is held by live instances, and ours is taken
+        List<Object[]> others = new ArrayList<>();
+        for (int id = 0; id <= SnowflakeIdGenerator.MAX_WORKER_ID; id++) {
+            if (id != workerId) {
+                others.add(new Object[]{id, "other-" + id});
+            }
+        }
+        jdbc.batchUpdate("INSERT INTO id_worker_lease (worker_id, owner, expires_at, created_at, updated_at) "
+                + "VALUES (?, ?, TIMESTAMPADD(MINUTE, 10, UTC_TIMESTAMP(3)), UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))",
+                others);
+        jdbc.update("UPDATE id_worker_lease SET owner = 'someone-else', "
+                + "expires_at = TIMESTAMPADD(MINUTE, 10, UTC_TIMESTAMP(3)) WHERE worker_id = ?", workerId);
+
+        provider.renew();
+        assertThat(provider.isLeaseValid()).isFalse();
+        assertThatThrownBy(provider::workerId).isInstanceOf(IllegalStateException.class);
+
+        // an instance shuts down and frees worker id 7: the next renewal leases it
+        jdbc.update("DELETE FROM id_worker_lease WHERE worker_id = 7");
+        provider.renew();
+        assertThat(provider.isLeaseValid()).isTrue();
+        assertThat(provider.workerId()).isEqualTo(7);
+        assertThat(owner(7)).isEqualTo("owner-1");
     }
 
     @Test
@@ -249,7 +284,9 @@ class DatabaseLeaseWorkerIdProviderIT {
         assertThat(store.acquire(workerId, "owner-2", Duration.ofSeconds(60))).isTrue();
         provider.renew();
 
-        assertThat(provider.isLeaseValid()).isFalse();
+        // it moves to a free worker id instead of taking its old one back
+        assertThat(provider.isLeaseValid()).isTrue();
+        assertThat(provider.workerId()).isNotEqualTo(workerId);
         provider.close();
         assertThat(owner(workerId)).as("the other instance keeps its lease").isEqualTo("owner-2");
     }

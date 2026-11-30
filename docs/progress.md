@@ -23,6 +23,13 @@
 
 ## 已完成
 
+### worker ID 租約被接手時自動換 ID（2026-11-30，ADR-0012 實作補充）
+
+- **原因**：續約得到 `TAKEN`（租約過期後被新實例接手）時原本永久停用。停用實例的 HTTP 流量會被移走，但 Pod 不會重啟，MQ 消費與排程仍持續執行並在需要新 ID 時失敗，連寫入應用層 DLQ 也會失敗；若重試佇列（預設 1 個 queue）分配給它，整個 group 的重試都會進原生 `%DLQ%`。
+- **修正**：`TAKEN` 時先停用舊 ID，再以與啟動時相同的原子方式租用另一個空的 worker ID；全部被占用時暫時停用、每 20 秒再試。worker ID、續約時間、是否持有改為單一不可變物件發布，避免讀到新舊混雜的狀態。
+- **測試**：`DatabaseLeaseWorkerIdProviderIT` 改為 13 個（被接手時換 ID 並以新 ID 產生、全部占用時停用並在有空位時恢復；另一個實例的租約不受影響的檢查都保留）。`mvn -pl marketing-common clean verify` 通過；這次只修改 common 的 `LeaseWorkerIdProvider`，各服務沒有重跑。
+- 「停頓超過 20 秒可能產生重複 ID」維持接受：需要停頓剛好落在 `nextId()` 檢查租約與讀時間戳記之間（數十奈秒），估計每次超過 20 秒的停頓低於 10⁻⁷，見 ADR-0012 後果。
+
 ### 快照清理與認領的死結修正（2026-11-30）
 
 - **問題**：全量建置時 `SnapshotIT.concurrentWorkersComputeEachSnapshotOnce` 出現 MySQL 死結。快照排程的兩個清理語句（`resetStale`、`failStaleImports`）是以 `idx_status_heartbeat` 範圍掃描的 UPDATE，在 REPEATABLE READ 下先鎖索引記錄再鎖資料列；同時其他副本的 `claim`（以及 progress、complete）依主鍵更新，先鎖資料列再改狀態索引，加鎖順序相反形成死結。正式環境多副本每 5 秒同時執行，同樣會發生：InnoDB 回滾其中一方，資料不會損壞，但該輪排程中斷。這是既有問題，與 ADR-0012 無關。

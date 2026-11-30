@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
+import java.util.OptionalInt;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadLocalRandom;
@@ -17,8 +18,12 @@ import org.springframework.context.SmartLifecycle;
  * When the lease cannot be renewed for longer than {@code maxStaleness}, ID generation is refused so that two
  * instances never use the same worker ID; {@code maxStaleness} is shorter than the lease TTL, so the instance
  * stops before anyone else can take its expired lease. When the store is reachable again, a lease that is still
- * ours (or whose record is gone) is renewed and generation resumes; a lease held by another instance disables
- * generation for good.
+ * ours (or whose record is gone) is renewed and generation resumes. When another instance holds our worker ID,
+ * the old ID is dropped at once and a free one is leased instead; while none is free, generation stays disabled
+ * and every renewal tries again.
+ *
+ * <p>The worker ID, the last renewal and whether the lease is held are published together as one immutable
+ * {@link State}, so a reader never combines a new worker ID with an old validity or the reverse.
  *
  * <p>The lease is acquired in {@link SmartLifecycle#start()}, i.e. after all singletons are created, not during
  * bean creation: Lettuce's command-latency metrics resolve tracing beans lazily on the netty thread, which
@@ -44,11 +49,18 @@ public class LeaseWorkerIdProvider implements WorkerIdProvider, SmartLifecycle, 
     private final Duration maxStaleness;
     private final Clock clock;
 
-    private volatile int workerId = -1;
-    private volatile Instant lastRenewedAt;
-    private volatile boolean lost;
+    /** {@code null} until started. */
+    private volatile State state;
     private ScheduledExecutorService renewer;
     private volatile boolean running;
+
+    /**
+     * @param workerId  the leased worker ID, or the last one while {@code held} is false
+     * @param renewedAt last successful acquisition or renewal
+     * @param held      {@code false} once another instance holds the worker ID and no other one could be leased
+     */
+    private record State(int workerId, Instant renewedAt, boolean held) {
+    }
 
     public LeaseWorkerIdProvider(WorkerLeaseStore store, String service, String owner, Duration leaseTtl,
                                  Duration renewInterval, Duration maxStaleness, Clock clock) {
@@ -65,80 +77,111 @@ public class LeaseWorkerIdProvider implements WorkerIdProvider, SmartLifecycle, 
     }
 
     /**
-     * Acquires a lease, trying the worker IDs from a random starting point, and starts renewing it.
+     * Acquires a lease and starts renewing it.
      */
     @Override
     public synchronized void start() {
         if (running) {
             return;
         }
-        int slots = SnowflakeIdGenerator.MAX_WORKER_ID + 1;
-        int startAt = ThreadLocalRandom.current().nextInt(slots);
-        for (int i = 0; i < slots; i++) {
-            int candidate = (startAt + i) % slots;
-            if (store.acquire(candidate, owner, leaseTtl)) {
-                workerId = candidate;
-                lastRenewedAt = clock.instant();
-                startRenewer();
-                running = true;
-                log.info("Acquired Snowflake worker id {} for service {} (owner {})", candidate, service, owner);
-                return;
-            }
-        }
-        throw new IllegalStateException("No free Snowflake worker id for service " + service);
+        int acquired = leaseAny().orElseThrow(() ->
+                new IllegalStateException("No free Snowflake worker id for service " + service));
+        state = new State(acquired, clock.instant(), true);
+        startRenewer();
+        running = true;
+        log.info("Acquired Snowflake worker id {} for service {} (owner {})", acquired, service, owner);
     }
 
     @Override
     public int workerId() {
-        int id = workerId;
-        if (id < 0) {
+        State current = state;
+        if (current == null) {
             throw new IllegalStateException("Worker id lease not acquired");
         }
-        if (!isLeaseValid()) {
-            throw new IllegalStateException("Worker id lease " + id + " lost or stale for service " + service);
+        if (!isValid(current)) {
+            throw new IllegalStateException("Worker id lease " + current.workerId() + " lost or stale for service "
+                    + service);
         }
-        return id;
+        return current.workerId();
     }
 
     /**
-     * @return {@code true} while started, the lease is ours and it was renewed within {@code maxStaleness}
+     * @return {@code true} while started, a lease is held and it was renewed within {@code maxStaleness}
      */
     public boolean isLeaseValid() {
-        Instant renewedAt = lastRenewedAt;
-        return running && !lost && renewedAt != null
-                && Duration.between(renewedAt, clock.instant()).compareTo(maxStaleness) <= 0;
+        State current = state;
+        return current != null && isValid(current);
+    }
+
+    private boolean isValid(State current) {
+        return running && current.held()
+                && Duration.between(current.renewedAt(), clock.instant()).compareTo(maxStaleness) <= 0;
     }
 
     /**
      * Renews the lease once; scheduled every {@code renewInterval}. Visible for tests.
      *
      * <p>Resuming after an outage is safe: while the renewal was failing the instance refused IDs after
-     * {@code maxStaleness}, and a lease held by another instance is never taken (ADR-0012).
+     * {@code maxStaleness}, and a lease held by another instance is never taken. Switching to another worker ID
+     * is safe too: the old one is never used again, and the new one is leased with the same atomic statements as
+     * at start-up (ADR-0012).
      */
-    void renew() {
-        if (!running || lost) {
+    synchronized void renew() {
+        State current = state;
+        if (!running || current == null) {
             return;
         }
         try {
-            WorkerLeaseStore.Renewal renewal = store.renew(workerId, owner, leaseTtl);
-            switch (renewal) {
-                case RENEWED -> lastRenewedAt = clock.instant();
+            if (!current.held()) {
+                switchWorkerId(current.workerId());
+                return;
+            }
+            switch (store.renew(current.workerId(), owner, leaseTtl)) {
+                case RENEWED -> state = new State(current.workerId(), clock.instant(), true);
                 case RECLAIMED -> {
-                    boolean wasStale = !isLeaseValid();
-                    lastRenewedAt = clock.instant();
-                    log.warn("Worker id lease {} for service {} was gone; reclaimed it{}", workerId, service,
-                            wasStale ? ", id generation resumes" : "");
+                    boolean wasStale = !isValid(current);
+                    state = new State(current.workerId(), clock.instant(), true);
+                    log.warn("Worker id lease {} for service {} was gone; reclaimed it{}", current.workerId(),
+                            service, wasStale ? ", id generation resumes" : "");
                 }
                 case TAKEN -> {
-                    lost = true;
-                    log.error("Worker id lease {} for service {} is owned by another instance; id generation "
-                            + "disabled", workerId, service);
+                    // stop using the old worker id before anything else
+                    state = new State(current.workerId(), current.renewedAt(), false);
+                    log.warn("Worker id {} for service {} is now held by another instance; leasing another one",
+                            current.workerId(), service);
+                    switchWorkerId(current.workerId());
                 }
-                default -> throw new IllegalStateException("Unknown renewal " + renewal);
+                default -> throw new IllegalStateException("Unknown renewal");
             }
         } catch (RuntimeException ex) {
-            log.warn("Failed to renew worker id lease {} for service {}", workerId, service, ex);
+            log.warn("Failed to renew worker id lease {} for service {}", current.workerId(), service, ex);
         }
+    }
+
+    /** Leases another worker ID; while none is free, generation stays disabled and the next renewal tries again. */
+    private void switchWorkerId(int previous) {
+        OptionalInt next = leaseAny();
+        if (next.isPresent()) {
+            state = new State(next.getAsInt(), clock.instant(), true);
+            log.warn("Snowflake worker id for service {} switched from {} to {}; id generation resumes", service,
+                    previous, next.getAsInt());
+        } else {
+            log.error("No free Snowflake worker id for service {}; id generation disabled until one is free",
+                    service);
+        }
+    }
+
+    /** Tries the worker IDs from a random starting point; the store makes each attempt atomic. */
+    private OptionalInt leaseAny() {
+        int slots = SnowflakeIdGenerator.MAX_WORKER_ID + 1;
+        int startAt = ThreadLocalRandom.current().nextInt(slots);
+        for (int i = 0; i < slots; i++) {
+            int candidate = (startAt + i) % slots;
+            if (store.acquire(candidate, owner, leaseTtl)) {
+                return OptionalInt.of(candidate);
+            }
+        }
+        return OptionalInt.empty();
     }
 
     @Override
@@ -157,7 +200,7 @@ public class LeaseWorkerIdProvider implements WorkerIdProvider, SmartLifecycle, 
     }
 
     /**
-     * Stops renewing and releases the lease if it is still ours. Idempotent.
+     * Stops renewing and releases the lease if one is held. Idempotent.
      */
     @Override
     public synchronized void close() {
@@ -168,11 +211,13 @@ public class LeaseWorkerIdProvider implements WorkerIdProvider, SmartLifecycle, 
         if (renewer != null) {
             renewer.shutdownNow();
         }
-        if (!lost) {
+        State current = state;
+        if (current != null && current.held()) {
             try {
-                store.release(workerId, owner);
+                // deletes only a row we own: a worker id another instance took is left alone
+                store.release(current.workerId(), owner);
             } catch (RuntimeException ex) {
-                log.warn("Failed to release worker id lease {}; it expires in {}", workerId, leaseTtl, ex);
+                log.warn("Failed to release worker id lease {}; it expires in {}", current.workerId(), leaseTtl, ex);
             }
         }
     }

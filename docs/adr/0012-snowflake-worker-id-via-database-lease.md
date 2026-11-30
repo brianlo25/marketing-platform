@@ -32,7 +32,7 @@ ADR-0004 以 Redis 租約分配 Snowflake 的 worker ID（10 bits，0–1023）�
    - **主鍵例外**：CLAUDE.md 規定主鍵為 Snowflake BIGINT，但這張表是用來分配 Snowflake 需要的 worker ID，無法用 Snowflake 產生自己的主鍵；以 worker ID 本身作為主鍵。
 2. **到期時間用資料庫時鐘**（`UTC_TIMESTAMP(3)`），與 Redis TTL 一樣不依賴各實例的時鐘。
 3. **取得**：從隨機起點依序嘗試，每個 ID 先 `INSERT IGNORE`（沒人用過），失敗再以 `UPDATE … WHERE expires_at < UTC_TIMESTAMP(3)` 接手已過期的租約。兩者都是單列條件語句，同一個 ID 不可能有兩個實例同時成功。
-4. **續約**（每 20 秒）：`UPDATE … WHERE owner = 我` 成功即延長；失敗時若整列不見（例如從舊備份還原），以 `INSERT IGNORE` 取回；被別的實例持有則立即停用，絕不搶回。已過期但沒被接手的租約仍屬於自己，直接延長即可：超過 40 秒未續約時本實例已停止產生 ID，恢復不會與別人重疊。
+4. **續約**（每 20 秒）：`UPDATE … WHERE owner = 我` 成功即延長；失敗時若整列不見（例如從舊備份還原），以 `INSERT IGNORE` 取回；被別的實例持有則立即放棄這個 ID（絕不搶回），改以與啟動時相同的原子語句租用另一個空的 worker ID；1024 個都被占用時暫時停用，每次續約再試（2026-11-30 實作補充）。已過期但沒被接手的租約仍屬於自己，直接延長即可：超過 40 秒未續約時本實例已停止產生 ID，恢復不會與別人重疊。
 5. **時間參數不變**：TTL 60 秒、每 20 秒續約、超過 40 秒未續約即停止產生 ID 並讓 readiness DOWN。
 6. **釋放**：關機時 `DELETE … WHERE owner = 我`。
 7. **程式結構**：`LeaseWorkerIdProvider`（租約生命週期，與儲存無關）＋`WorkerLeaseStore` 介面＋`MyBatisWorkerLeaseStore`（SQL 在 `mapper/common/WorkerLeaseMapper.xml`）。Redis 實作與 `CommonRedisKeys` 移除。沒有 MyBatis 的服務仍可用 `mkt.id.worker-id` 指定固定值（mock-service）。
@@ -44,5 +44,22 @@ ADR-0004 以 Redis 租約分配 Snowflake 的 worker ID（10 bits，0–1023）�
 - 在 prod 前提成立時，「租約憑空消失」不再發生，新實例取得租約後可立即產生 ID，不需要等待。
 - 每個實例每 20 秒一次單列 UPDATE，負載可忽略。
 - **仍存在的限制**：租約安全依賴時間（停用 40 秒＜過期 60 秒）。若某個實例整個停頓超過 20 秒（例如極長的 GC），恢復後可能在發現租約已被接手前產生 ID。Snowflake ID 會寫入許多系統，無法做 fencing token 檢查，所以這點無法完全消除。大部分 ID 是資料表主鍵，重複時寫入會因主鍵衝突失敗，不會悄悄覆蓋。
-- 被別的實例持有時（`TAKEN`）仍永久停用，需重新啟動才會取得新的 worker ID。
+- 被別的實例持有時（`TAKEN`）原本永久停用；已改為自動換一個 worker ID，見實作補充。
 - 測試：`DatabaseLeaseWorkerIdProviderIT`（真實 MySQL、實際部署的 migration：取得、釋放、過期後才可接手、8 個實例同時搶同一個 ID 只有 1 個成功、被接手後停用、整列消失時取回、斷線超過租約後恢復）；各服務 `*ApplicationIT` 確認啟動後持有未過期的租約。
+
+## 實作補充（2026-11-30）：租約被接手時自動換一個 worker ID
+
+**原因**：原本續約得到 `TAKEN` 時永久停用，要重新啟動才會恢復。停用的實例 readiness 變 DOWN（不再接 HTTP 流量），但 liveness 不檢查 `idGenerator`，Pod 不會被重啟；而且 RocketMQ 消費與排程不受 readiness 影響，會繼續拉訊息並在需要新 ID 時失敗，連寫入應用層 DLQ 表也需要新 ID。重試佇列預設只有 1 個 queue，若分配給這個實例，整個 consumer group 的重試都會失敗並進入原生 `%DLQ%`。
+
+**觸發機率**：要先有超過 60 秒無法續約（MySQL 停擺，或該實例與 MySQL 之間網路中斷），再加上恢復前剛好有新實例抽中同一個 worker ID（約為「過期 ID 數÷1024」）。不常見，但長期運作下可能發生。
+
+**修正**（`LeaseWorkerIdProvider.renew()`）：
+
+1. 得到 `TAKEN` 時先把狀態設為未持有（舊 ID 立即停用），再以與啟動時相同的方式（隨機起點，`INSERT IGNORE` 或接手已過期的租約）租用另一個 worker ID，成功即恢復產生 ID。
+2. 1024 個都被占用時維持停用，之後每次續約（每 20 秒）都再試一次。
+3. worker ID、上次續約時間、是否持有改為同一個不可變物件一次發布，讀取端不會讀到「新 ID 配舊狀態」的組合。
+
+**為什麼安全**：舊 ID 從發現被接手的那一刻起不再使用；新 ID 由單列條件語句取得，只會屬於自己。換 worker ID 不影響 ID 的唯一性（worker ID 不同的 ID 不會相同）。關機時只刪除自己持有的租約列。
+
+測試：`DatabaseLeaseWorkerIdProviderIT` 的 `switchesToAnotherWorkerIdWhenItsLeaseIsTaken`（換 ID 後產生的 ID 帶新的 worker ID、另一個實例的租約不受影響）、`staysDisabledWhileNoWorkerIdIsFreeAndResumesWhenOneIs`、`neverTakesBackALeaseAnotherInstanceTookOverAfterExpiry`。
+
