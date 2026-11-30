@@ -52,6 +52,9 @@ mkt:
         issuer: mkt-app
         secret: ${MKT_JWT_APP_SECRET}
     mock-routes: false
+    # the operations console at /console/ (ADR-0011): static pages calling the APIs above with admin/app tokens
+    console:
+      enabled: ${MKT_GATEWAY_CONSOLE_ENABLED:true}
     # behind the K8s ingress the first X-Forwarded-For entry is the client
     trust-forwarded-for: ${MKT_GATEWAY_TRUST_FORWARDED_FOR:false}
     # PRD PLT-005, CMP-402; fixed one-second windows per key value (assumed values: PRD Q17)

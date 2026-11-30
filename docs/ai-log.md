@@ -276,3 +276,25 @@
 - 10 萬人觸達的瓶頸原本推測是機器資源；加上分片階段計時後才確認主要是限流等待太短造成的 MQ 重試，頻控的 Redis 往返反而不是瓶頸。先量測再優化。
 - 曾因 Bash heredoc 把 `\n` 轉成實際換行，兩次修改腳本失敗；改用 Write 工具寫出修改腳本再執行。
 
+
+---
+
+## 2026-11-30 — 簡易營運後台（PLT-014，ADR-0011）
+
+**決策**
+
+- 使用者詢問「是不是沒有產生前端頁面」：確認是 PRD v1.4 範圍外第 4 條刻意排除，說明現有替代（Swagger UI、Kibana、demo 腳本）並提出兩個方案；使用者選擇「簡易營運後台」。
+- 依 CLAUDE.md「不得引入第 3 節以外的重量級依賴」，選擇原生 HTML／CSS／ES modules，放在 Gateway 的靜態資源，而不是 React／Vue＋npm 或獨立的 Nginx 服務；先寫 ADR-0011，再修改 PRD（v1.5：新增 PLT-014、修改範圍外第 4 條）。
+- 與 API 同源，不需要 CORS；頁面不需要 token，所有 API 呼叫照常經過 Gateway 鑑權與服務端角色檢查。為了降低 token 放在 `sessionStorage` 的風險，所有 DOM 以 `textContent` 建立，並加上不允許 inline script 的 CSP。
+- 活動禁止自審，因此後台支援同時保留多個管理身分並切換；「用戶模擬」頁讓 demo 的 App 端步驟（開啟／點擊、參與、用券下單）也能在畫面上完成。
+
+**過程中的問題與修正**
+
+- 寫頁面前先逐一讀各服務的 DTO 與 controller，確認回應欄位（例：建立人群回傳 `{audience, ruleTree…}`、`PreheatStatus` 是 `NONE／DONE／FAILED`、行為條件的可用運算子來自 `GET /tags` 的 `operators`），避免照設計文件猜欄位。
+- 沒有前端測試工具：在 scratchpad 以 Node 載入每個模組（只用來檢查語法與 import 名稱，不是專案依賴），找到一個多餘的右括號；Gateway 整合測試則走訪 `app.js` 的 import 關係，確認每個模組都能由 Gateway 取得。
+- 第一次整合測試假設 `.js` 的 Content-Type 是 `text/javascript`，實際是 `application/javascript`（瀏覽器都接受）；改為只檢查是 JavaScript 類型，不弱化「檔案必須存在」的檢查。
+- 一開始把共用的非同步載入元件命名為 `async`，雖然語法合法，但 `async(() => …)` 容易和 async arrow 混淆，改名為 `lazy`。
+- 瀏覽器擴充功能未連線，改以 headless Chrome＋自寫的 DevTools protocol 腳本（Python 標準函式庫，放在 scratchpad）只操作畫面跑完 PRD 4.4。第一次執行就抓到 CSP 擋下 inline style（`setAttribute('style')`），Gateway 整合測試無法發現這類問題；修正方式是改用 CSSOM，而不是放寬 CSP。
+- 測試腳本本身也出過錯：CDP 回傳的 DOM 節點序列化成 `{}`，在 Python 為假值，讓「modal 沒有開啟」看起來像後台的問題；先單獨重現（modal 確實開啟）再修正腳本，沒有去改後台程式。另外按鈕在請求進行中會停用、重新整理會先清空列表，腳本改為等待按鈕可用、先檢查再重新整理。
+- 實測時本機記憶體只剩約 0.9 GB，MySQL 偶爾逾時，使參與回傳 11014、部分管理 API 回 500；確認是環境問題（小表的查詢也逾時）後，腳本依 API 規範以同一個 Idempotency-Key 重試，並記錄為已知問題。
+- 全量 `mvn clean verify` 第一次因系統記憶體不足被中止（外層 shell 被終止，但 Maven 程序仍在執行並完成），結果 reach 的 `ScheduledReachIT` 一個測試失敗。這次沒有改到 reach-service；讀程式確認是測試的時序假設（站內信寫入即 DELIVERED、分片之後才標記完成），改為等待排程完成任務，保留原本全部斷言，沒有弱化測試。

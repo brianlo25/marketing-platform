@@ -91,9 +91,13 @@ class ScheduledReachIT extends IntegrationTestBase {
         // PRD 7.1: 100,000 in 5 minutes locally (333/s); 10,000 here must stay well within that rate
         assertThat(elapsedMs).isLessThan(60_000);
 
-        scheduler.runOnce();
-        assertThat(api.operator(HttpMethod.GET, "/api/v1/admin/reach-tasks/" + taskId, null)
-                .<String>read("$.data.status")).isEqualTo("COMPLETED");
+        // IN_APP messages are DELIVERED when inserted and the shard is marked done right after, so the last shard
+        // may still be finishing here: completion is the scheduler's next run, as it is with the periodic job
+        await().atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofMillis(500)).until(() -> {
+            scheduler.runOnce();
+            return "COMPLETED".equals(api.operator(HttpMethod.GET, "/api/v1/admin/reach-tasks/" + taskId, null)
+                    .<String>read("$.data.status"));
+        });
         assertThat(RemoteStub.released(audienceId, Long.parseLong(taskId))).isTrue();
         Response progress = api.operator(HttpMethod.GET, "/api/v1/admin/reach-tasks/" + taskId + "/executions",
                 null);

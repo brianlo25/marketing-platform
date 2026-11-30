@@ -16,6 +16,7 @@
 | `/api/v1/app/**` | 終端用戶 | app JWT | 是 |
 | `/internal/v1/**` | 服務間 Feign 呼叫 | 叢集內部流量（不對外） | **否**（Gateway 回 404） |
 | `/mock/v1/**` | demo／測試腳本操作 mock-service | 無 | 只在 local 環境 |
+| `/console/**` | 簡易營運後台的靜態頁（PLT-014，ADR-0011）；`/console` 轉址到 `/console/index.html` | 頁面不需要；頁面呼叫的 API 依上列規則鑑權 | Gateway 自己提供（不轉發） |
 
 **Gateway 路由表**
 

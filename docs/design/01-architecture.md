@@ -5,7 +5,7 @@
 | 對應 PRD | v1.1 |
 | 狀態 | 已確認（2026-11-27） |
 | 相關文件 | [02-erd](02-erd.md)、[03-api](03-api.md)、[04-mq](04-mq.md)、[05-redis-keys](05-redis-keys.md)、[06-es-index](06-es-index.md)、[ADR](../adr/) |
-| 更新 | 2026-11-28：PRD v1.4 加入 Elasticsearch 讀取模型（§1、§3.5、§3.9、§4、§5、§8） |
+| 更新 | 2026-11-28：PRD v1.4 加入 Elasticsearch 讀取模型（§1、§3.5、§3.9、§4、§5、§8）；2026-11-30：PRD v1.5 簡易營運後台（§1、§6，ADR-0011） |
 
 ---
 
@@ -15,7 +15,7 @@
 flowchart LR
     subgraph Client[用戶端／營運]
         APP[App 用戶<br/>/api/v1/app/**]
-        OPS[營運後台<br/>/api/v1/admin/**]
+        OPS[營運後台 /console/<br/>由 Gateway 提供的靜態頁<br/>/api/v1/admin/**]
         DEMO[demo / 壓測腳本]
     end
 
@@ -490,6 +490,7 @@ sequenceDiagram
 4. `/internal/v1/**` 不經 Gateway 對外；Gateway 對此前綴一律回 404。K8s Service 為 ClusterIP。
 5. 個資遮罩：common 提供 `MaskUtils`（手機 `0912***678`、Email `a***@example.com`）；Logback 只輸出遮罩後的值，管理端訊息明細也回傳遮罩值。
 6. MyBatis 只用 `#{}`；排序欄位等無法參數化的地方使用白名單 enum 轉換，不接受原始字串。
+7. **營運後台**（PLT-014、[ADR-0011](../adr/0011-operations-console-served-by-gateway.md)）：`/console/**` 是 Gateway 的靜態資源，頁面不需要 token，但它呼叫的 API 與其他客戶端一樣經過鑑權、限流與服務端角色檢查。`ConsoleFilter` 加上 CSP（`script-src 'self'`、不允許 inline script／eval、`frame-ancestors 'none'`）、`nosniff`、`X-Frame-Options: DENY`；頁面只用 `textContent` 輸出資料；token 存在 `sessionStorage`。`MKT_GATEWAY_CONSOLE_ENABLED=false` 時回 404。
 
 ---
 
